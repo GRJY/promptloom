@@ -70,7 +70,7 @@ async function findTab(needle) {
       'end tell',
       'return ""',
       'end run',
-    ], [needle]).catch(() => '');
+    ], [needle]).catch((e) => { if (e.code === 'NO_AUTOMATION') throw e; return ''; });
     if (out) {
       const [w, t] = out.split(',').map(Number);
       return { app, windowId: w, tabId: t };

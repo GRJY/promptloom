@@ -20,6 +20,8 @@
     return s;
   };
   const img = (p) => `plimg://f/?p=${encodeURIComponent(p)}`;
+  // Yalnızca içerik değiştiyse yaz: aynı içerik yeniden çizilip titremesin.
+  const setHTML = (el, html) => { if (el && el.__html !== html) { el.__html = html; el.innerHTML = html; } };
   const NAME = { chatgpt: 'ChatGPT', claude: 'Claude' };
 
   function ago(ts) {
@@ -69,8 +71,8 @@
       ['collab', S.collab.mode === 'off' ? t('nav_collab') : t('nav_board'), S.collab.mode === 'off' ? '' : '●'],
       ['settings', t('nav_settings'), ''],
     ];
-    $('#nav').innerHTML = items.map(([id, label, n]) =>
-      `<button class="nav-item" data-nav="${id}" aria-current="${view === id ? 'page' : 'false'}"><span>${esc(label)}</span><small class="${n === '!' ? 'warn' : ''}">${esc(n)}</small></button>`).join('');
+    setHTML($('#nav'), items.map(([id, label, n]) =>
+      `<button class="nav-item" data-nav="${id}" aria-current="${view === id ? 'page' : 'false'}"><span>${esc(label)}</span><small class="${n === '!' ? 'warn' : ''}">${esc(n)}</small></button>`).join(''));
   }
 
   function workerLine() {
@@ -89,12 +91,12 @@
     const w = workerLine();
     const acc = S.worker.account;
     const u = S.update;
-    $('#worker').innerHTML = `
+    setHTML($('#worker'), `
       <div class="worker-head"><span class="dot ${w.dot}"></span><span>${esc(acc ? (acc.email || acc.label) : 'ChatGPT')}</span></div>
-      <p class="worker-line">${esc(w.text)}</p>${w.btn}`;
-    $('#version').innerHTML = u && u.available
+      <p class="worker-line">${esc(w.text)}</p>${w.btn}`);
+    setHTML($('#version'), u && u.available
       ? `<button class="update" data-act="open:external" data-url="${esc(u.url)}"><span class="dot on"></span>${t('updateAvailable', { v: esc(u.latest) })}<b>${t('download')}</b></button><span class="ver mono">v${esc(S.version)}</span>`
-      : `<span class="ver mono" title="${u && u.checkedAt ? t('upToDate') : ''}">v${esc(S.version)}${u && u.checkedAt ? ` · ${t('latest')}` : ''}</span>`;
+      : `<span class="ver mono" title="${u && u.checkedAt ? t('upToDate') : ''}">v${esc(S.version)}${u && u.checkedAt ? ` · ${t('latest')}` : ''}</span>`);
   }
 
   // ---------- hesap kutusu ----------
@@ -310,7 +312,7 @@
     if (j.output) btns.push(`<button class="btn small ghost" data-act="jobs:open" data-id="${j.id}">${t('openFile')}</button>`, `<button class="btn small ghost" data-act="jobs:reveal" data-id="${j.id}">${t('show')}</button>`);
     if (j.conversationUrl) btns.push(`<button class="btn small ghost" data-act="jobs:chat" data-id="${j.id}">${t('chat')}</button>`);
     const status = j.status === 'running' ? (live[j.id] || t('st_running')) : j.status === 'remote' ? t('st_remote_' + (j.remoteStatus || 'queued')) : t('st_' + j.status);
-    el.innerHTML = `
+    setHTML(el, `
       <div class="drawer-head">
         <span class="mono muted">${String(j.no).padStart(2, '0')}</span>
         <h2 class="mono">${esc(j.file)}</h2>
@@ -326,7 +328,7 @@
       ${j.error ? `<p class="err">${esc(j.error)}</p>` : ''}
       <div class="row">${btns.join('')}</div>
       <h3>${t('prompt')}</h3>
-      <p class="prompt">${esc(j.prompt)}</p>`;
+      <p class="prompt">${esc(j.prompt)}</p>`);
     el.classList.add('open');
     el.setAttribute('aria-hidden', 'false');
   }

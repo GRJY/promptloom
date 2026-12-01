@@ -525,7 +525,6 @@ class Accounts {
         if (st.state !== 'searching') { st.state = 'searching'; this.emit('accounts'); }
       } catch (e) {
         const next = e.code === 'JS_OFF' ? 'js_off' : e.code === 'NO_AUTOMATION' ? 'no_automation' : 'searching';
-        st.browser = (await C.findTab(`/bagla/${code}`).catch(() => null))?.app || st.browser || '';
         if (next !== st.state) { st.state = next; this.emit('accounts'); }
         st.error = e.message;
       }
@@ -563,7 +562,7 @@ class Accounts {
       const st = this.pairing.get(code);
       if (m[2]) {
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-        return res.end(JSON.stringify({ state: st ? st.state : (a ? 'searching' : 'gone'), browser: st ? st.browser || '' : '' }));
+        return res.end(JSON.stringify({ state: st ? st.state : (a ? 'searching' : 'gone') }));
       }
       if (a) this.pairHit(code);
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
@@ -597,13 +596,9 @@ class Accounts {
 const PAIR_JS = `(function(){
   var root=document.querySelector('[data-code]'); if(!root||!root.dataset.code) return;
   var code=root.dataset.code;
-  var ua=navigator.userAgent;
-  if(/Firefox\//.test(ua)) document.documentElement.dataset.unsupported='1';
-  if(/Safari\//.test(ua)&&!/Chrome\/|Chromium\/|Edg\//.test(ua)) document.documentElement.dataset.browser='Safari';
   function tick(){
     fetch('/bagla/'+code+'/status',{cache:'no-store'}).then(function(r){return r.json();}).then(function(j){
       document.documentElement.dataset.state=j.state;
-      if(j.browser) document.documentElement.dataset.browser=j.browser;
       if(j.state!=='paired'&&j.state!=='gone') setTimeout(tick,1200);
     }).catch(function(){setTimeout(tick,2000);});
   }
@@ -618,11 +613,7 @@ function pairPage(a, code) {
     <h1>Bu Chrome penceresi ${esc(name)} hesabı olarak bağlanıyor</h1>
     <p class="lead">Bu sekmeyi ${esc(name)} hesabının açık olduğu pencerede açtıysan doğru yerdesin. Promptloom işleri bu pencerede, senin oturumunla yapacak.</p>
     <p class="s searching"><span class="spin"></span>Pencere aranıyor…</p>
-    <div class="s js_off safari-only">
-      <h2>Safari’de bir ayarı aç (bir kez)</h2>
-      <p>1) Menü çubuğunda <b>Safari → Ayarlar → Gelişmiş</b>’e git ve en alttaki <b>“Web geliştiricileri için özellikleri göster”</b>i işaretle.<br>2) Menü çubuğunda yeni çıkan <b>Geliştir</b> menüsünü aç ve <b>“Apple Events’ten JavaScript’e izin ver”</b>e tıkla. Bu sayfa kendiliğinden devam eder.</p>
-    </div>
-    <div class="s js_off chrome-only">
+    <div class="s js_off">
       <h2>Chrome’da bir ayarı aç (bu profilde bir kez)</h2>
       <p>Ekranın en üstündeki menü çubuğunda <b>Görünüm</b>’e tıkla, <b>Geliştirici</b>’nin üzerine gel ve en alttaki <b>Apple Events’ten JavaScript’e izin ver</b>’e tıkla. “Geliştirici Araçları” değil. Bu sayfa kendiliğinden devam eder.</p>
       <div class="guide">${menuGuideHtml()}</div>
@@ -631,7 +622,6 @@ function pairPage(a, code) {
       <h2>macOS izni gerekiyor</h2>
       <p><b>Sistem Ayarları → Gizlilik ve Güvenlik → Otomasyon</b>’da Promptloom altında Chrome’u işaretle. Bu sayfa kendiliğinden devam eder.</p>
     </div>
-    <div class="unsupported js_off" style="margin-bottom:16px">Bu tarayıcı desteklenmiyor. Linki <b>Chrome</b> ya da <b>Safari</b>’de, hesabın açık olduğu pencerede aç.</div>
     <p class="s paired ok">Bağlandı. Bu sekme birazdan ${esc(name)}’ye geçecek; Promptloom’a dönebilirsin.</p>`;
   return `<!doctype html><html lang="tr" data-state="searching"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Promptloom · bağlanıyor</title>
@@ -647,8 +637,6 @@ function pairPage(a, code) {
   h2 { margin:0 0 6px; font-size:16px; }
   .lead { margin:0 0 28px; color:var(--ink2); }
   .s { display:none; } .js_off, .no_automation { background:var(--warn-soft); color:var(--ink); padding:16px 18px; border-radius:8px; }
-  html[data-browser="Safari"] .chrome-only, html:not([data-browser="Safari"]) .safari-only { display:none !important; }
-  .unsupported { display:none; } html[data-unsupported="1"] .unsupported { display:block; }
   html[data-state="searching"] .searching, html[data-state="js_off"] .js_off, html[data-state="no_automation"] .no_automation, html[data-state="paired"] .paired { display:block; }
   .searching { color:var(--ink2); display:none; align-items:center; gap:10px; } html[data-state="searching"] .searching { display:flex; }
   .ok { color:var(--accent); font-weight:600; font-size:17px; }
