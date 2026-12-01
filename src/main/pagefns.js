@@ -135,4 +135,36 @@ function clFrames() {
   return { frames, signedOut, title: document.title || '' };
 }
 
-module.exports = { cgSession, clAccount, clFrames, cgComposer, cgImages, cgPaste, cgFocus, cgFilled, cgSend, cgState, cgGrab, parseRetry, clCollect };
+// claude.ai artifact sayfasında, sayfanın kendi "Share → Export → ZIP" özelliğini
+// tetikler; ZIP kullanıcının İndirilenler klasörüne iner.
+async function clExportZip() {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const txt = (e) => ((e.innerText || e.getAttribute('aria-label') || '').trim());
+  if (/\/login/.test(location.pathname)) return { signedOut: true };
+  for (let i = 0; i < 30 && !document.querySelector('iframe[src*="claudeusercontent.com"]'); i++) await sleep(500);
+  if (document.querySelector('a[href^="/login"]') && !document.querySelector('iframe[src*="claudeusercontent.com"]')) return { signedOut: true };
+  let dlg = document.querySelector('[role=dialog]');
+  if (!dlg || !/Export|Dışa aktar/i.test(dlg.innerText)) {
+    const findShare = () => [...document.querySelectorAll('button')].find((b) => /^(Share|Paylaş)$/i.test((b.innerText || '').trim()) || /^(Share|Paylaş)\b/i.test(b.getAttribute('aria-label') || ''));
+    let share = findShare();
+    for (let i = 0; i < 40 && !share; i++) { await sleep(250); share = findShare(); }
+    if (!share) return { error: 'Paylaş düğmesi bulunamadı' };
+    share.click();
+    for (let i = 0; i < 20 && !(dlg = document.querySelector('[role=dialog]')); i++) await sleep(250);
+  }
+  if (!dlg) return { error: 'Paylaş penceresi açılmadı' };
+  const tab = [...dlg.querySelectorAll('button,[role=tab]')].find((b) => /^(Export|Dışa aktar)$/i.test(txt(b)));
+  if (tab) { tab.click(); await sleep(600); }
+  let zip = null;
+  for (let i = 0; i < 20 && !zip; i++) {
+    const label = [...dlg.querySelectorAll('*')].find((e) => e.children.length < 4 && /^ZIP\b/.test(txt(e)));
+    zip = label && (label.closest('button,[role=button],[role=option],[role=menuitem],div[tabindex]') || label);
+    if (!zip) await sleep(250);
+  }
+  if (!zip) return { error: 'ZIP seçeneği bulunamadı' };
+  zip.click();
+  await sleep(500);
+  return { ok: true, title: document.title };
+}
+
+module.exports = { cgSession, clAccount, clFrames, clExportZip, cgComposer, cgImages, cgPaste, cgFocus, cgFilled, cgSend, cgState, cgGrab, parseRetry, clCollect };

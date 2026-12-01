@@ -454,35 +454,29 @@ class Accounts {
     return { images, conversationUrl: await C.currentUrl(ref).catch(() => '') };
   }
 
-  async chromeReadArtifact(a, { url }, progress, { allowAnyHost = false } = {}) {
-    if (!allowAnyHost && !/^https:\/\/(www\.)?claude\.ai\/(code\/)?artifact\//.test(url || '')) throw fail('Geçersiz artifact bağlantısı.');
+  // Artifact, claude.ai'nin kendi "Export → ZIP" özelliğiyle okunur: ZIP
+  // İndirilenler'e iner, açılır, içindeki JSON'lar okunur, ZIP silinir.
+  async chromeReadArtifact(a, { url }, progress) {
+    if (!/^https:\/\/(www\.)?claude\.ai\/(code\/)?artifact\//.test(url || '')) throw fail('Geçersiz artifact bağlantısı.');
     progress('Artifact açılıyor');
     const ref = await this.chromeTab(a, url);
     await C.navigate(ref, url);
-    progress('Artifact okunuyor');
-    let info = null;
-    const t0 = Date.now();
-    while (Date.now() - t0 < 40000) {
-      info = await C.run(ref, P.clFrames, [], { timeout: 15000 }).catch(() => null);
-      if (info && info.frames.length) break;
-      if (info && info.signedOut && Date.now() - t0 > 6000) { this.markSignedOut(a.id); throw fail('Bu Chrome penceresinde claude.ai oturumu kapalı ya da artifact bu hesaba açık değil.', 'NOT_LOGGED_IN'); }
-      await sleep(1500);
+    const downloads = require('electron').app.getPath('downloads');
+    const t0 = Date.now() - 1000;
+    progress('Artifact dışa aktarılıyor (ZIP)');
+    const r = await C.run(ref, P.clExportZip, [], { timeout: 40000 });
+    if (r && r.signedOut) { this.markSignedOut(a.id); throw fail('Bu Chrome penceresinde claude.ai oturumu kapalı ya da artifact bu hesaba açık değil.', 'NOT_LOGGED_IN'); }
+    if (!r || !r.ok) throw fail(`Artifact dışa aktarılamadı: ${(r && r.error) || 'bilinmeyen hata'}`);
+    progress('ZIP bekleniyor');
+    const zip = await waitForZip(downloads, t0, 60000);
+    if (!zip) throw fail('ZIP İndirilenler klasörüne gelmedi. Chrome “nereye kaydedilsin” diye soruyorsa İndirilenler’i seç.');
+    try {
+      const { jsons, text } = readZip(zip);
+      const title = String(r.title || '').replace(/\s*[|–-]\s*Claude\s*$/i, '');
+      return { title, jsons, text, href: url };
+    } finally {
+      try { require('fs').rmSync(zip, { force: true }); } catch {}
     }
-    // Artifact içeriği başka alan adındaki bir çerçevede; çerçeve adresini aynı
-    // sekmede doğrudan açıp oradaki JSON'u ve metni okuruz.
-    let best = null;
-    for (const src of (info && info.frames) || []) {
-      await C.navigate(ref, src);
-      for (let i = 0; i < 10; i++) {
-        const r = await C.run(ref, P.clCollect, [], { timeout: 30000 }).catch(() => null);
-        if (r && (r.jsons.length || r.text.length > 400)) { best = r; break; }
-        await sleep(1200);
-      }
-      if (best) break;
-    }
-    if (!best) throw fail('Artifact içeriği okunamadı. Bağlantının bu Claude hesabına açık olduğundan emin ol.');
-    const title = (info && info.title ? info.title : best.title || '').replace(/\s*[|–-]\s*Claude\s*$/i, '');
-    return { title, jsons: best.jsons, text: best.text, href: best.href };
   }
 
   // ---- bağlantı linki ----
@@ -593,6 +587,53 @@ class Accounts {
   }
 }
 
+function waitForZip(dir, since, timeout) {
+  const fs = require('fs'); const path = require('path');
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const tick = () => {
+      let best = null;
+      try {
+        for (const f of fs.readdirSync(dir)) {
+          if (!/\.zip$/i.test(f)) continue;
+          const st = fs.statSync(path.join(dir, f));
+          if (st.mtimeMs >= since && (!best || st.mtimeMs > best.t)) best = { f: path.join(dir, f), t: st.mtimeMs, size: st.size };
+        }
+      } catch {}
+      if (best && best.size > 0) {
+        // Yazma bitsin diye boyutun sabitlendiğini bekle.
+        setTimeout(() => { try { if (fs.statSync(best.f).size === best.size) return resolve(best.f); } catch {} tick(); }, 600);
+        return;
+      }
+      if (Date.now() - t0 > timeout) return resolve(null);
+      setTimeout(tick, 700);
+    };
+    tick();
+  });
+}
+
+function readZip(zip) {
+  const fs = require('fs'); const os = require('os'); const path = require('path');
+  const { execFileSync } = require('child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-zip-'));
+  try {
+    execFileSync('ditto', ['-x', '-k', zip, dir], { timeout: 30000 });
+    const jsons = []; let text = '';
+    const walk = (d) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (/\.json$/i.test(e.name) && fs.statSync(p).size < 8e6) jsons.push(fs.readFileSync(p, 'utf8'));
+        else if (/\.(html?|md|txt)$/i.test(e.name) && text.length < 400000) text += '\n' + fs.readFileSync(p, 'utf8').replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+      }
+    };
+    walk(dir);
+    return { jsons, text: text.slice(0, 400000) };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 const PAIR_JS = `(function(){
   var root=document.querySelector('[data-code]'); if(!root||!root.dataset.code) return;
   var code=root.dataset.code;
@@ -646,4 +687,4 @@ function pairPage(a, code) {
 <body><main data-code="${a ? esc(code) : ''}"><div class="brand"><img src="/icon.png" alt="">Promptloom</div>${body}</main><script src="/bagla.js"></script></body></html>`;
 }
 
-module.exports = { Accounts, NAMES, chromeUA, pairPage };
+module.exports = { Accounts, NAMES, chromeUA, pairPage, readZip };

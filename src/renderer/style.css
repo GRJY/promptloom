@@ -213,6 +213,8 @@ form.inline .linkrow { margin-top: 0; }
 
 .toolbar { display: flex; gap: 10px; align-items: center; margin: 22px 0 16px; flex-wrap: wrap; }
 .toolbar input[type=search] { flex: 1 1 200px; }
+.cmd { display: flex; gap: 6px; flex: 1 1 320px; min-width: 0; }
+.cmd input { flex: 1; min-width: 0; }
 .seg { display: flex; border: 1px solid var(--line-2); border-radius: var(--radius); overflow: hidden; }
 .seg button { border: 0; border-right: 1px solid var(--line-2); background: transparent; padding: 6px 11px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
 .seg button:last-child { border-right: 0; }

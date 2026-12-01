@@ -13,6 +13,7 @@ const { Collab } = require('./collab');
 const { startMcp } = require('./mcp');
 const claudeCode = require('./claudeCode');
 const { Updates } = require('./updates');
+const commands = require('./commands');
 
 // Geliştirme/test için ayrı veri klasörü.
 if (process.env.PROMPTLOOM_USER_DATA) app.setPath('userData', process.env.PROMPTLOOM_USER_DATA);
@@ -154,6 +155,14 @@ function registerIpc() {
   handle('sources:openUrl', (id) => { const s = sources.get(id); if (s?.url) shell.openExternal(s.url); return true; });
 
   handle('jobs:status', (ids, status) => queue.setStatus(ids, status));
+  handle('command:run', async (text, sourceId) => {
+    const s = sources.get(sourceId);
+    const js = queue.jobs.filter((j) => j.sourceId === sourceId);
+    const c = (st) => js.filter((j) => j.status === st).length;
+    const p = await commands.plan(text, { title: s ? s.title : '', total: js.length, done: c('done'), queued: c('queued'), failed: c('failed') });
+    const message = queue.apply(sourceId, p.actions);
+    return { message: p.reply || message, actions: p.actions, via: p.via };
+  });
   handle('jobs:reveal', (id) => { const j = queue.job(id); if (j?.output) shell.showItemInFolder(j.output); return true; });
   handle('jobs:open', (id) => { const j = queue.job(id); if (j?.output) return shell.openPath(j.output); return ''; });
   handle('jobs:chat', (id) => { const j = queue.job(id); if (j?.conversationUrl) shell.openExternal(j.conversationUrl); return true; });

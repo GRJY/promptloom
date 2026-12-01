@@ -266,7 +266,6 @@
     }
     const s = S.sources.find((x) => x.id === selected) || S.sources[0];
     const js = jobsOf(s.id).sort((a, b) => a.no - b.no);
-    const q = query.toLowerCase();
     const filters = [
       ['all', js.length],
       ['queued', count(js, 'queued') + count(js, 'running') + count(js, 'pending') + count(js, 'remote')],
@@ -276,13 +275,7 @@
       ['changed', count(js, 'changed')],
       ['skipped', count(js, 'skipped')],
     ].filter(([k, n]) => k === 'all' || n || filter === k);
-    const match = (j) => {
-      if (filter === 'queued' && !['queued', 'running', 'pending', 'remote'].includes(j.status)) return false;
-      if (filter === 'blurry' && !j.lowQuality) return false;
-      if (!['all', 'queued', 'blurry'].includes(filter) && j.status !== filter) return false;
-      return !q || `${j.file} ${j.note} ${j.prompt}`.toLowerCase().includes(q);
-    };
-    const shown = js.filter(match);
+
     const pending = js.filter((j) => j.status === 'pending').map((j) => j.id);
     const retry = js.filter((j) => j.status === 'failed' || j.status === 'changed' || j.lowQuality).map((j) => j.id);
     return `
@@ -294,11 +287,26 @@
       ${sourceHeader(s, js)}
       <div class="toolbar">
         <div class="seg">${filters.map(([k, n]) => `<button data-filter="${k}" aria-pressed="${filter === k}">${t('f_' + k)}<small>${n}</small></button>`).join('')}</div>
-        <input type="search" id="q" value="${esc(query)}" placeholder="${t('search')}" aria-label="${t('search')}">
+        <form class="cmd" id="cmdForm"><input id="q" name="q" value="${esc(query)}" placeholder="${t('cmdPlaceholder')}" aria-label="${t('cmdLabel')}" autocomplete="off" spellcheck="false"><button class="btn small primary" type="submit">${t('send')}</button></form>
         ${pending.length ? `<button class="btn small" data-act="bulk" data-status="queued" data-ids="${pending.join(',')}">${t('queueAll', { n: pending.length })}</button>` : ''}
         ${retry.length ? `<button class="btn small ghost" data-act="bulk" data-status="queued" data-ids="${retry.join(',')}">${t('retryAll', { n: retry.length })}</button>` : ''}
       </div>
-      ${shown.length ? `<div class="grid">${shown.map(tile).join('')}</div>` : `<p class="empty">${js.length ? t('noMatch') : t('noItems')}</p>`}`;
+      <div id="gridwrap">${productionGrid(js)}</div>`;
+  }
+
+  // Izgara ayrı çizilir: komut kutusuna yazarken yalnızca burası güncellenir.
+  function productionGrid(js) {
+    const q = query.toLocaleLowerCase('tr').trim();
+    const match = (j) => {
+      if (filter === 'queued' && !['queued', 'running', 'pending', 'remote'].includes(j.status)) return false;
+      if (filter === 'blurry' && !j.lowQuality) return false;
+      if (!['all', 'queued', 'blurry'].includes(filter) && j.status !== filter) return false;
+      return !q || `${j.file} ${j.note} ${j.prompt}`.toLocaleLowerCase('tr').includes(q);
+    };
+    const shown = js.filter(match);
+    if (shown.length) return `<div class="grid">${shown.map(tile).join('')}</div>`;
+    if (js.length && q) return `<p class="empty">${t('noMatchCmd')}</p>`;
+    return `<p class="empty">${js.length ? t('noMatch') : t('noItems')}</p>`;
   }
 
   function renderDrawer() {
@@ -598,13 +606,30 @@
   });
 
   document.addEventListener('input', (e) => {
-    if (e.target.id === 'q') { query = e.target.value; render(); }
+    if (e.target.id !== 'q') return;
+    query = e.target.value;
+    const s = S.sources.find((x) => x.id === selected) || S.sources[0];
+    if (s) setHTML($('#gridwrap'), productionGrid(jobsOf(s.id).sort((a, b) => a.no - b.no)));
   });
 
   document.addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;
     const data = Object.fromEntries(new FormData(f));
+    if (f.id === 'cmdForm') {
+      const text = String(data.q || '').trim();
+      if (!text) return;
+      const btn = f.querySelector('button');
+      btn.disabled = true; btn.textContent = t('cmdWorking');
+      try {
+        const r = await act('command:run', text, selected);
+        query = '';
+        f.querySelector('input').value = '';
+        f.querySelector('input').blur();
+        toast(r.message || t('saved'));
+      } finally { btn.disabled = false; btn.textContent = t('send'); }
+      return;
+    }
     if (f.id === 'addSource') {
       const s = await act('sources:add', { url: data.url, accountId: data.accountId });
       selected = s.id; filter = 'all';

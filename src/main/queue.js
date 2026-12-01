@@ -119,6 +119,80 @@ class Queue {
   }
 
   start() { this.store.patchSettings({ workerRunning: true }); this.emit('worker'); this.kick(); }
+
+  // Komut kutusundan gelen eylemleri uygular; kullanıcıya gösterilecek cümleyi döner.
+  apply(sourceId, actions) {
+    const js = this.jobs.filter((j) => j.sourceId === sourceId);
+    const locked = (j) => ['running', 'remote', 'done'].includes(j.status);
+    const queue = (j, front) => { Object.assign(j, { status: 'queued', attempts: 0, error: '', priority: front ? -1 : 0, updatedAt: Date.now() }); };
+    const msgs = [];
+    let run = false;
+    for (const a of actions || []) {
+      if (a.type === 'start_from' || a.type === 'range') {
+        const from = a.type === 'start_from' ? a.n : a.from;
+        const to = a.type === 'range' ? a.to : Infinity;
+        let n = 0;
+        for (const j of js) {
+          if (locked(j)) continue;
+          if (j.no >= from && j.no <= to) { queue(j); n++; }
+          else if (j.status === 'queued' || j.status === 'pending') j.status = 'skipped';
+        }
+        msgs.push(a.type === 'range' ? `${from}–${to} arası ${n} görsel sırada.` : `${from}. görselden itibaren ${n} görsel sırada.`);
+        run = true;
+      } else if (a.type === 'only') {
+        const set = new Set(a.nos || []);
+        for (const j of js) {
+          if (set.has(j.no)) { if (j.status !== 'running') queue(j, true); }
+          else if (j.status === 'queued' || j.status === 'pending') j.status = 'skipped';
+        }
+        msgs.push(`Yalnızca ${[...set].join(', ')} üretilecek.`);
+        run = true;
+      } else if (a.type === 'regenerate') {
+        const set = new Set(a.nos || []);
+        for (const j of js) if (set.has(j.no) && j.status !== 'running') queue(j, true);
+        msgs.push(`${[...set].join(', ')} yeniden üretilecek.`);
+        run = true;
+      } else if (a.type === 'skip') {
+        const set = new Set(a.nos || []);
+        for (const j of js) if (set.has(j.no) && !locked(j)) j.status = 'skipped';
+        msgs.push(`${[...set].join(', ')} atlandı.`);
+      } else if (a.type === 'retry_failed') {
+        let n = 0;
+        for (const j of js) if (j.status === 'failed' || j.status === 'changed' || j.lowQuality) { queue(j); n++; }
+        msgs.push(`${n} görsel yeniden üretilecek.`);
+        run = true;
+      } else if (a.type === 'pause') {
+        this.stop(); msgs.push('Üretim duraklatıldı.');
+      } else if (a.type === 'start') {
+        run = true; msgs.push('Üretim başladı.');
+      } else if (a.type === 'chatgpt_prompt' && a.prompt) {
+        const src = this.freeSource();
+        const no = this.jobs.filter((j) => j.sourceId === src.id).length + 1;
+        this.jobs.push({
+          id: this.store.id('job'), sourceId: src.id, key: `free-${Date.now()}`, no, file: `serbest-${String(no).padStart(3, '0')}.png`,
+          prompt: String(a.prompt), raw: true, aspect: '', orientation: '', transparent: false, group: '', note: 'Komut kutusundan',
+          status: 'queued', priority: -1, attempts: 0, error: '', origin: 'manual', createdAt: Date.now(), updatedAt: Date.now(),
+        });
+        msgs.push('Prompt ChatGPT’ye gönderilmek üzere sıranın başına alındı.');
+        run = true;
+      }
+    }
+    this.store.save();
+    this.emit('jobs', {});
+    if (run) this.start();
+    this.kick();
+    return msgs.join(' ');
+  }
+
+  freeSource() {
+    let s = this.store.data.sources.find((x) => x.id === 'src_free');
+    if (!s) {
+      s = { id: 'src_free', kind: 'list', url: '', title: 'Serbest promptlar', folder: 'Serbest', origin: 'manual', listen: false, itemCount: 0, lastSyncAt: Date.now(), lastError: '', createdAt: Date.now() };
+      this.store.data.sources.push(s);
+      this.emit('sources');
+    }
+    return s;
+  }
   stop() { this.store.patchSettings({ workerRunning: false }); this.emit('worker'); }
 
   status() {
@@ -163,7 +237,7 @@ class Queue {
     const setLive = (t) => { this.live.set(job.id, t); this.emit('live', { id: job.id, text: t }); };
     try {
       setLive('ChatGPT açılıyor');
-      const prompt = fillTemplate(this.settings.promptTemplate, job);
+      const prompt = job.raw ? job.prompt : fillTemplate(this.settings.promptTemplate, job);
       // Çamur/bulanık sonuçta yeni bir ChatGPT sohbeti açılıp yeniden üretilir;
       // denemelerin en keskini saklanır.
       const tries = Math.max(0, Math.min(5, this.settings.qualityRetries | 0));
