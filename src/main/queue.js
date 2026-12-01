@@ -1,10 +1,10 @@
 'use strict';
 // İş kuyruğu + ChatGPT işçisi. Her iş bir prompttur; işçi etkin ChatGPT
-// hesabının profilinde 1-3 sekmeyle sırayla üretir ve dosyayı kaydeder.
+// hesabının bağlı olduğu Chrome profilinde (eklenti üzerinden) 1-3 sekmeyle
+// sırayla üretir ve dosyayı kaydeder.
 const fs = require('fs');
 const path = require('path');
 const { fillTemplate, parseAspect, safeFileName } = require('./normalize');
-const chatgpt = require('./chatgpt');
 const quality = require('./quality');
 
 let nativeImage = null;
@@ -16,33 +16,40 @@ function sourceDir(outputDir, source) {
   return path.join(outputDir, safeFileName(source.folder || source.title || source.id, source.id));
 }
 
-// Görseli hedef orana ortadan kırpar ve dosya uzantısına göre kodlar.
-function encodeImage(buf, mime, { ext, aspect, crop }) {
-  if (!nativeImage) return { buf, ext: mime.includes('jpeg') ? 'jpg' : mime.split('/')[1] || 'png' };
-  let img = nativeImage.createFromBuffer(buf);
-  if (img.isEmpty()) return { buf, ext: mime.split('/')[1] || 'png' };
-  if (crop && aspect) {
-    const { ratio } = parseAspect(aspect);
-    const { width: w, height: h } = img.getSize();
-    if (ratio && Math.abs(w / h - ratio) > 0.01) {
-      let cw = w; let ch = Math.round(w / ratio);
-      if (ch > h) { ch = h; cw = Math.round(h * ratio); }
-      img = img.crop({ x: Math.floor((w - cw) / 2), y: Math.floor((h - ch) / 2), width: cw, height: ch });
-    }
+// Dosya türünü baytlardan okur (ChatGPT'nin bildirdiği türden daha güvenilir).
+function sniffExt(buf, mime = '') {
+  if (buf.length >= 12) {
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'png';
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpg';
+    if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'webp';
+    if (buf.toString('ascii', 4, 12) === 'ftypavif') return 'avif';
   }
-  const e = (ext || '').toLowerCase();
-  if (e === 'jpg' || e === 'jpeg') return { buf: img.toJPEG(92), ext: e };
-  // WebP kodlayıcı yok: PNG olarak yazılır, uzantı dürüstçe .png olur.
-  return { buf: img.toPNG(), ext: 'png' };
+  const m = String(mime).toLowerCase();
+  if (m.includes('jpeg') || m.includes('jpg')) return 'jpg';
+  if (m.includes('webp')) return 'webp';
+  return 'png';
+}
+
+// İsteğe bağlı: hedef orana ortadan kırpılmış AYRI bir kopya (kayıpsız PNG).
+// Özgün dosyaya asla dokunulmaz.
+function cropCopy(buf, aspect) {
+  if (!nativeImage || !aspect) return null;
+  const { ratio } = parseAspect(aspect);
+  if (!ratio) return null;
+  const img = nativeImage.createFromBuffer(buf);
+  if (img.isEmpty()) return null;
+  const { width: w, height: h } = img.getSize();
+  if (Math.abs(w / h - ratio) <= 0.01) return null;
+  let cw = w; let ch = Math.round(w / ratio);
+  if (ch > h) { ch = h; cw = Math.round(h * ratio); }
+  return img.crop({ x: Math.floor((w - cw) / 2), y: Math.floor((h - ch) / 2), width: cw, height: ch }).toPNG();
 }
 
 class Queue {
-  constructor({ store, pool, accounts, emit }) {
+  constructor({ store, bridge, emit }) {
     this.store = store;
-    this.pool = pool;
-    this.accounts = accounts;
+    this.bridge = bridge;
     this.emit = emit;
-    this.slots = new Map(); // slot -> page
     this.active = 0;
     this.live = new Map(); // jobId -> durum metni
     this.timer = null;
@@ -69,7 +76,7 @@ class Queue {
       const j = existing.get(it.key);
       if (!j) {
         const base = path.join(dir, it.file.replace(/\.[a-z0-9]{2,5}$/i, ''));
-        const already = [path.join(dir, it.file), base + '.png', base + '.jpg'].find((f) => fs.existsSync(f)) || null;
+        const already = [path.join(dir, it.file), base + '.png', base + '.jpg', base + '.webp'].find((f) => fs.existsSync(f)) || null;
         this.jobs.push({
           id: this.store.id('job'), sourceId: source.id, key: it.key, no: it.no,
           file: it.file, prompt: it.prompt, aspect: it.aspect, orientation: it.orientation,
@@ -87,6 +94,8 @@ class Queue {
     }
     this.store.save();
     this.emit('jobs', {});
+    // Otomatik: yeni prompt gelince üretim kendiliğinden başlar.
+    if (added && origin !== 'remote' && this.settings.autoStart && !this.settings.workerRunning) this.start();
     this.kick();
     return { added, changed, total: items.length };
   }
@@ -119,7 +128,7 @@ class Queue {
       pausedUntil: s.pausedUntil > Date.now() ? s.pausedUntil : 0,
       active: this.active,
       live: Object.fromEntries(this.live),
-      account: this.accounts.get(s.activeChatgptId) || null,
+      account: (this.bridge && this.bridge.view().find((a) => a.id === s.activeChatgptId)) || null,
     };
   }
 
@@ -132,9 +141,11 @@ class Queue {
     const s = this.settings;
     if (!s.workerRunning) return;
     if (s.pausedUntil > Date.now()) { this.timer = setTimeout(() => this.pump(), Math.min(60000, s.pausedUntil - Date.now() + 500)); return; }
-    const acc = this.accounts.get(s.activeChatgptId);
-    if (!acc) return;
-    const limit = Math.max(1, Math.min(3, s.concurrency | 0));
+    const acc = this.bridge.get(s.activeChatgptId);
+    // Hesap çevrimdışıysa bekle; bağlanınca main.js kuyruğu yeniden dürter.
+    if (!acc || !this.bridge.isOnline(acc.id)) return;
+    // Sıkı sıra: bir görsel bitip kaydedilmeden sıradaki başlamaz.
+    const limit = 1;
     while (this.active < limit) {
       const next = this.jobs
         .filter((j) => j.status === 'queued')
@@ -145,16 +156,6 @@ class Queue {
     }
   }
 
-  async slotPage(acc, slot) {
-    const key = `${acc.id}:${slot}`;
-    let p = this.slots.get(key);
-    if (!p || p.isClosed()) {
-      p = slot === 0 ? await this.pool.page(acc.id) : await this.pool.newPage(acc.id);
-      this.slots.set(key, p);
-    }
-    return p;
-  }
-
   async run(job, acc, slot) {
     this.slotBusy.add(slot);
     this.active++;
@@ -162,7 +163,6 @@ class Queue {
     const setLive = (t) => { this.live.set(job.id, t); this.emit('live', { id: job.id, text: t }); };
     try {
       setLive('ChatGPT açılıyor');
-      const page = await this.slotPage(acc, slot);
       const prompt = fillTemplate(this.settings.promptTemplate, job);
       // Çamur/bulanık sonuçta yeni bir ChatGPT sohbeti açılıp yeniden üretilir;
       // denemelerin en keskini saklanır.
@@ -172,9 +172,9 @@ class Queue {
         if (q) setLive(`Görsel bulanık, yeni sohbette yeniden (${q}/${tries})`);
         let res;
         try {
-          res = await chatgpt.generate(page, {
-            startUrl: acc.startUrl, prompt, timeoutSec: this.settings.jobTimeoutSec, onStatus: setLive,
-          });
+          res = await this.bridge.call(acc.id, 'generate', {
+            startUrl: acc.startUrl, prompt, timeoutSec: this.settings.jobTimeoutSec, slot,
+          }, { onProgress: setLive, timeoutMs: (this.settings.jobTimeoutSec + 180) * 1000 });
         } catch (e) {
           if (!best) throw e;
           // Elde bulanık da olsa bir görsel var: onu kaybetme. Sınırsa kuyruğu yine duraklat.
@@ -194,7 +194,7 @@ class Queue {
         quality: best.top.ratio, lowQuality: best.top.muddy,
         error: best.top.muddy ? `Tüm denemeler bulanık: ${best.top.reasons.join(', ')}` : '',
       });
-      this.accounts.setStatus(acc.id, 'signed_in');
+      if (acc.signedIn !== true) { acc.signedIn = true; this.emit('accounts'); }
       this.hooks.onJobDone(job);
     } catch (e) {
       if (e.code === 'LIMIT') {
@@ -203,8 +203,12 @@ class Queue {
         this.emit('worker');
       } else if (e.code === 'NOT_LOGGED_IN') {
         this.touch(job, { status: 'queued', attempts: job.attempts - 1, error: e.message });
-        this.accounts.setStatus(acc.id, 'signed_out');
+        acc.signedIn = false;
+        this.emit('accounts');
         this.stop();
+      } else if (e.code === 'NOT_CONNECTED') {
+        // Chrome kapandı ya da eklenti koptu: iş sıraya döner, bağlantı gelince sürer.
+        this.touch(job, { status: 'queued', attempts: job.attempts - 1, error: '' });
       } else {
         const retry = e.code !== 'REFUSED' && job.attempts < this.settings.maxAttempts;
         this.touch(job, { status: retry ? 'queued' : 'failed', error: e.message, priority: retry ? 1 : 0 });
@@ -240,21 +244,30 @@ class Queue {
     }
   }
 
+  // Görsel ChatGPT'den geldiği gibi, bayt bayt kaydedilir: yeniden kodlama,
+  // sıkıştırma ya da boyutlandırma yok. Uzantı gerçek dosya türüne göre seçilir.
   save(job, images) {
     const source = this.store.data.sources.find((s) => s.id === job.sourceId) || { id: 'misc', title: 'misc' };
     const dir = sourceDir(this.settings.outputDir, source);
     fs.mkdirSync(dir, { recursive: true });
     const base = job.file.replace(/\.[a-z0-9]{2,5}$/i, '');
-    const wantExt = (job.file.match(/\.([a-z0-9]{2,5})$/i) || [])[1] || '';
-    const ext = job.transparent ? 'png' : wantExt;
     return images.map((img, i) => {
-      const enc = encodeImage(Buffer.from(img.b64, 'base64'), img.mime, { ext, aspect: job.aspect, crop: this.settings.cropToAspect });
-      const name = `${base}${i ? `-alt${i}` : ''}.${enc.ext}`;
+      const buf = Buffer.from(img.b64, 'base64');
+      const name = `${base}${i ? `-alt${i}` : ''}.${sniffExt(buf, img.mime)}`;
       const full = path.join(dir, name);
-      fs.writeFileSync(full, enc.buf);
+      fs.writeFileSync(full, buf);
+      if (this.settings.cropToAspect && i === 0) {
+        try {
+          const c = cropCopy(buf, job.aspect);
+          if (c) {
+            fs.mkdirSync(path.join(dir, 'kirpilmis'), { recursive: true });
+            fs.writeFileSync(path.join(dir, 'kirpilmis', `${base}.png`), c);
+          }
+        } catch {}
+      }
       return full;
     });
   }
 }
 
-module.exports = { Queue, sourceDir, encodeImage };
+module.exports = { Queue, sourceDir, sniffExt };

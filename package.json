@@ -1,8 +1,8 @@
 {
   "name": "promptloom",
   "productName": "Promptloom",
-  "version": "0.1.0",
-  "description": "Claude artifact'lerindeki görsel promptlarını kendi ChatGPT hesabında üretip klasöre indiren masaüstü uygulaması. API anahtarı yok, hesap bağlanır.",
+  "version": "0.2.0",
+  "description": "Claude artifact'lerindeki görsel promptlarını kendi ChatGPT hesabında üretip klasöre indiren masaüstü uygulaması. Hesaplar kendi Chrome profillerinde kalır; API anahtarı yok.",
   "main": "src/main/main.js",
   "license": "MIT",
   "author": "GRJY",
@@ -19,9 +19,6 @@
     "dist:mac": "electron-builder --mac --publish never",
     "dist:win": "electron-builder --win --publish never",
     "dist:linux": "electron-builder --linux --publish never"
-  },
-  "dependencies": {
-    "puppeteer-core": "^25.19.0"
   },
   "devDependencies": {
     "electron": "^45.5.0",
@@ -82,6 +79,16 @@
       ],
       "maintainer": "GRJY"
     },
-    "artifactName": "Promptloom-${os}-${arch}.${ext}"
+    "artifactName": "Promptloom-${os}-${arch}.${ext}",
+    "extraResources": [
+      {
+        "from": "extension",
+        "to": "extension"
+      }
+    ],
+    "icon": "build/icon.png"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
   }
 }

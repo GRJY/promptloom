@@ -10,14 +10,14 @@ const DEFAULT_TEMPLATE =
 
 function defaults(userData) {
   return {
-    version: 1,
+    version: 2,
     settings: {
       outputDir: path.join(require('os').homedir(), 'Pictures', 'Promptloom'),
       pollMinutes: 5,
-      concurrency: 1,
       jobTimeoutSec: 300,
       maxAttempts: 2,
-      cropToAspect: true,
+      cropToAspect: false,
+      autoStart: true,
       qualityRetries: 2,
       blurSensitivity: 100,
       minImageSide: 640,
@@ -29,6 +29,7 @@ function defaults(userData) {
       mcpPort: 47821,
       mcpKey: crypto.randomBytes(18).toString('base64url'),
       collabPort: 47822,
+      bridgePort: 47823,
       activeChatgptId: null,
       pausedUntil: 0,
     },

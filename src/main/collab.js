@@ -10,6 +10,9 @@ const path = require('path');
 const crypto = require('crypto');
 const { sourceDir } = require('./queue');
 
+let nativeImage = null;
+try { ({ nativeImage } = require('electron')); } catch {}
+
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const code6 = () => [...crypto.randomBytes(6)].map((b) => ALPHABET[b % ALPHABET.length]).join('');
 
@@ -46,6 +49,13 @@ class Collab {
     this.failures = 0;
     this.poller = null;
     this.lastError = '';
+    // Canlı ortak ekran: ev sahibi sürüm numarası artırır, bekleyenler uyanır.
+    this.version = 1;
+    this.waiters = new Set();
+    this.bumpTimer = null;
+    this.thumbs = new Map();
+    this.remote = null; // katılanda: ev sahibinden gelen son ortak ekran
+    this.boardRunning = false;
     if (this.state.mode === 'host') this.startHost().catch((e) => { this.lastError = e.message; });
     if (this.state.mode === 'join') this.startPolling();
   }
@@ -63,7 +73,74 @@ class Collab {
       host: st.mode === 'join' ? st.host : '',
       hostName: st.hostName || '',
       error: this.lastError,
+      board: st.mode === 'host' ? this.board(true) : st.mode === 'join' ? this.remote : null,
     };
+  }
+
+  // ---- Ortak ekran ----
+  bump() {
+    if (this.state.mode !== 'host') return;
+    clearTimeout(this.bumpTimer);
+    this.bumpTimer = setTimeout(() => {
+      this.version++;
+      for (const w of this.waiters) w();
+      this.waiters.clear();
+    }, 120);
+  }
+
+  ownerOf(s) {
+    const o = String(s.origin || '');
+    if (o.startsWith('peer:')) return o.slice(5);
+    return this.hostLabel();
+  }
+
+  hostLabel() {
+    return `${os.hostname().replace(/\.local$/, '')}`;
+  }
+
+  // includePaths: yalnızca ev sahibinin kendi arayüzü için (dosya yolları ağa gitmez).
+  board(includePaths = false) {
+    const now = Date.now();
+    const q = this.queue.status();
+    const live = q.live || {};
+    const sources = this.sources.list().map((s) => {
+      const js = this.queue.jobs.filter((j) => j.sourceId === s.id);
+      const c = (st) => js.filter((j) => j.status === st).length;
+      return { id: s.id, title: s.title, owner: this.ownerOf(s), total: js.length, done: c('done'), failed: c('failed'), queued: c('queued') + c('running') };
+    }).filter((s) => s.total);
+    const jobs = this.queue.jobs.filter((j) => sources.some((s) => s.id === j.sourceId)).map((j) => ({
+      id: j.id, sourceId: j.sourceId, no: j.no, file: j.file, status: j.status, aspect: j.aspect,
+      lowQuality: !!j.lowQuality, live: live[j.id] || '', hasImage: !!j.output, rev: j.updatedAt || 0,
+      ...(includePaths && j.output ? { output: j.output } : {}),
+    }));
+    return {
+      version: this.version,
+      at: now,
+      chatgpt: q.account ? { email: q.account.email || q.account.label, status: q.account.status } : null,
+      worker: { running: q.running, pausedUntil: q.pausedUntil, active: q.active },
+      participants: [
+        { name: this.hostLabel(), role: 'host', online: true },
+        ...(this.state.peers || []).map((p) => ({ name: p.name, role: 'peer', online: now - (p.lastSeen || 0) < 45000 })),
+      ],
+      sources,
+      jobs,
+    };
+  }
+
+  thumb(job) {
+    const key = job.id + ':' + (job.updatedAt || 0);
+    if (this.thumbs.has(key)) return this.thumbs.get(key);
+    let buf = null;
+    try {
+      if (nativeImage) {
+        const im = nativeImage.createFromPath(job.output);
+        if (!im.isEmpty()) buf = im.resize({ width: Math.min(480, im.getSize().width), quality: 'good' }).toJPEG(82);
+      }
+      if (!buf) buf = fs.readFileSync(job.output);
+    } catch { return null; }
+    if (this.thumbs.size > 400) this.thumbs.clear();
+    this.thumbs.set(key, buf);
+    return buf;
   }
 
   // ---- Ev sahibi ----
@@ -112,6 +189,27 @@ class Collab {
     const peer = this.peerFor(req);
     if (!peer) return send(res, 401, { error: 'Yetkisiz' });
 
+    if (req.method === 'GET' && url.pathname === '/board') {
+      const since = Number(url.searchParams.get('since') || 0);
+      if (since >= this.version) {
+        await new Promise((resolve) => {
+          const done = () => { clearTimeout(t); resolve(); };
+          const t = setTimeout(() => { this.waiters.delete(done); resolve(); }, 25000);
+          this.waiters.add(done);
+          req.on('close', done);
+        });
+      }
+      peer.lastSeen = Date.now();
+      return send(res, 200, this.board(false));
+    }
+    const tm = url.pathname.match(/^\/thumb\/([\w-]+)$/);
+    if (req.method === 'GET' && tm) {
+      const j = this.queue.job(tm[1]);
+      const buf = j && j.output && fs.existsSync(j.output) ? this.thumb(j) : null;
+      if (!buf) return send(res, 404, { error: 'Yok' });
+      res.writeHead(200, { 'content-type': buf[0] === 0xff ? 'image/jpeg' : 'image/png', 'cache-control': 'max-age=3600' });
+      return res.end(buf);
+    }
     if (req.method === 'POST' && url.pathname === '/push') {
       const body = await readBody(req);
       const src = body.source || {};
@@ -182,7 +280,37 @@ class Collab {
     this.pollOnce().catch(() => {});
   }
 
+  async boardLoop() {
+    if (this.boardRunning) return;
+    this.boardRunning = true;
+    let since = 0;
+    while (this.isJoined() && !this.stopped) {
+      try {
+        const ctrl = new AbortController();
+        this.boardCtrl = ctrl;
+        const t = setTimeout(() => ctrl.abort(), 35000);
+        const r = await this.api(`/board?since=${since}`, { signal: ctrl.signal });
+        clearTimeout(t);
+        this.remote = await r.json();
+        since = this.remote.version;
+        this.emit('collab');
+      } catch {
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
+    this.boardRunning = false;
+  }
+
+  async remoteThumb(jobId) {
+    if (!this.isJoined()) return null;
+    const r = await this.api(`/thumb/${encodeURIComponent(jobId)}`);
+    const type = r.headers.get('content-type') || 'image/jpeg';
+    return `data:${type};base64,${Buffer.from(await r.arrayBuffer()).toString('base64')}`;
+  }
+
   startPolling() {
+    this.stopped = false;
+    this.boardLoop();
     clearInterval(this.poller);
     this.poller = setInterval(() => this.pollOnce().catch((e) => { this.lastError = e.message; this.emit('collab'); }), 5000);
   }
@@ -217,6 +345,7 @@ class Collab {
     await this.stopAll();
     for (const j of this.queue.jobs) if (j.status === 'remote') j.status = 'pending';
     for (const s of this.sources.list()) delete s.remoteSourceId;
+    this.remote = null;
     Object.assign(this.state, { mode: 'off', host: '', token: '', hostName: '' });
     this.store.save();
     this.emit('collab');
@@ -225,14 +354,26 @@ class Collab {
 
   // Uygulama kapanırken: modu değiştirmeden bağlantıları kapat.
   async shutdown() {
+    this.stopped = true;
+    this.boardCtrl?.abort();
     clearInterval(this.poller);
-    if (this.server) { await new Promise((r) => this.server.close(() => r())); this.server = null; }
+    await this.closeServer();
+  }
+
+  async closeServer() {
+    if (!this.server) return;
+    for (const w of this.waiters) w();
+    this.waiters.clear();
+    const srv = this.server; this.server = null;
+    await new Promise((r) => { srv.close(() => r()); srv.closeAllConnections?.(); });
   }
 
   async stopAll() {
+    this.stopped = true;
+    this.boardCtrl?.abort();
     clearInterval(this.poller);
     this.poller = null;
-    if (this.server) { await new Promise((r) => this.server.close(() => r())); this.server = null; }
+    await this.closeServer();
     this.code = null;
     if (this.state.mode === 'host') this.state.mode = 'off';
   }

@@ -6,10 +6,9 @@ const { readArtifact, isArtifactUrl } = require('./artifact');
 const { normalizeItems, safeFileName } = require('./normalize');
 
 class Sources {
-  constructor({ store, pool, accounts, queue, emit }) {
+  constructor({ store, bridge, queue, emit }) {
     this.store = store;
-    this.pool = pool;
-    this.accounts = accounts;
+    this.bridge = bridge;
     this.queue = queue;
     this.emit = emit;
     this.chains = new Map(); // accountId -> Promise (aynı tarayıcıda sırayla okuma)
@@ -27,8 +26,8 @@ class Sources {
     if (!isArtifactUrl(url)) throw new Error('claude.ai/artifact/… biçiminde bir bağlantı gir.');
     const dupe = this.byUrl(url);
     if (dupe) { this.sync(dupe.id); return dupe; }
-    const acc = this.accounts.get(accountId) || this.accounts.byKind('claude')[0];
-    if (!acc) throw new Error('Önce bir Claude hesabı bağla.');
+    const acc = this.bridge.get(accountId) || this.bridge.byKind('claude')[0];
+    if (!acc) throw new Error('Önce Claude hesabını bağla.');
     const s = {
       id: this.store.id('src'), kind: 'artifact', url, accountId: acc.id, listen,
       title: title || 'Artifact', folder: '', origin, itemCount: 0,
@@ -71,7 +70,7 @@ class Sources {
     if ('listen' in patch) s.listen = !!patch.listen;
     if ('title' in patch && patch.title) s.title = String(patch.title);
     if ('folder' in patch) s.folder = safeFileName(patch.folder, '');
-    if ('accountId' in patch && this.accounts.get(patch.accountId)) s.accountId = patch.accountId;
+    if ('accountId' in patch && this.bridge.get(patch.accountId)) s.accountId = patch.accountId;
     this.store.save();
     this.emit('sources');
     return s;
@@ -87,7 +86,8 @@ class Sources {
   tick() {
     const every = Math.max(1, this.store.settings.pollMinutes) * 60000;
     for (const s of this.list()) {
-      if (s.kind === 'artifact' && s.listen && !this.syncing.has(s.id) && Date.now() - (s.lastSyncAt || 0) > every) {
+      const online = this.bridge.isOnline(s.accountId) || this.bridge.byKind('claude').some((a) => this.bridge.isOnline(a.id));
+      if (s.kind === 'artifact' && s.listen && online && !this.syncing.has(s.id) && Date.now() - (s.lastSyncAt || 0) > every) {
         this.sync(s.id);
       }
     }
@@ -96,21 +96,22 @@ class Sources {
   sync(id) {
     const s = this.get(id);
     if (!s || s.kind !== 'artifact' || this.syncing.has(id)) return Promise.resolve();
-    const acc = this.accounts.get(s.accountId) || this.accounts.byKind('claude')[0];
+    let acc = this.bridge.get(s.accountId);
+    if (!acc || !this.bridge.isOnline(acc.id)) acc = this.bridge.byKind('claude').find((a) => this.bridge.isOnline(a.id)) || acc;
     if (!acc) { s.lastError = 'Claude hesabı yok'; this.emit('sources'); return Promise.resolve(); }
     const setState = (t) => { this.syncing.set(id, t); this.emit('sources'); };
     setState('Sırada');
     const prev = this.chains.get(acc.id) || Promise.resolve();
     const job = prev.catch(() => {}).then(async () => {
       try {
-        const res = await readArtifact(this.pool, acc, s.url, { onStatus: setState });
+        const res = await readArtifact(this.bridge, acc, s.url, { onStatus: setState });
         s.title = res.title || s.title;
         if (!s.folder) s.folder = safeFileName(s.title, s.id);
         s.method = res.method;
         s.itemCount = res.items.length;
         s.lastError = res.items.length ? '' : 'Artifact’te prompt bulunamadı.';
         s.lastSyncAt = Date.now();
-        this.accounts.setStatus(acc.id, 'signed_in');
+        if (acc.signedIn !== true) { acc.signedIn = true; this.emit('accounts'); }
         if (this.collab && this.collab.isJoined()) {
           await this.collab.pushSource(s, res.items);
         } else {
@@ -120,7 +121,7 @@ class Sources {
       } catch (e) {
         s.lastError = e.message;
         s.lastSyncAt = Date.now();
-        if (e.code === 'NOT_LOGGED_IN') this.accounts.setStatus(acc.id, 'signed_out');
+        if (e.code === 'NOT_LOGGED_IN') { acc.signedIn = false; this.emit('accounts'); }
       } finally {
         this.syncing.delete(id);
         this.store.save();

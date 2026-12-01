@@ -15,11 +15,13 @@ function node(name, port) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `pl-${name}-`));
   const store = new Store(dir);
   store.patchSettings({ outputDir: path.join(dir, 'out'), collabPort: port });
-  const emit = () => {};
-  const accounts = { get: () => null, byKind: () => [], setStatus: () => {} };
-  const queue = new Queue({ store, pool: null, accounts, emit });
-  const sources = new Sources({ store, pool: null, accounts, queue, emit });
-  const collab = new Collab({ store, queue, sources, emit });
+  // main.js'teki gibi: her değişiklik ortak ekrana yayılır.
+  let collab = null;
+  const emit = (t) => { if (collab && t !== 'collab') collab.bump(); };
+  const bridge = { get: () => null, byKind: () => [], isOnline: () => false, view: () => [] };
+  const queue = new Queue({ store, bridge, emit });
+  const sources = new Sources({ store, bridge, queue, emit });
+  collab = new Collab({ store, queue, sources, emit });
   sources.collab = collab;
   return { dir, store, queue, sources, collab };
 }
@@ -51,6 +53,16 @@ test('host/join round trip delivers finished images to the joiner', async () => 
     const hostJobs = host.queue.jobs;
     assert.strictEqual(hostJobs.length, 2);
     assert.ok(hostJobs.every((j) => j.status === 'queued'));
+
+    // Canlı ortak ekran: katılan, ev sahibindeki değişikliği uzun-beklemeyle hemen görür.
+    const waitFor = async (fn) => { for (let i = 0; i < 100 && !fn(); i++) await new Promise((r) => setTimeout(r, 30)); return fn(); };
+    assert.ok(await waitFor(() => guest.collab.remote && guest.collab.remote.jobs.length === 2), 'board arrives');
+    assert.deepStrictEqual(guest.collab.remote.participants.map((p) => p.name).slice(1), ['Ayşe']);
+    assert.ok(!('output' in guest.collab.remote.jobs[0]), 'host paths never leave the host');
+    const v = guest.collab.remote.version;
+    host.queue.touch(hostJobs[0], { status: 'running' });
+    host.collab.bump();
+    assert.ok(await waitFor(() => guest.collab.remote.version > v && guest.collab.remote.jobs.some((j) => j.status === 'running')), 'live update');
 
     // Ev sahibinde biri biter, biri hata verir.
     const out = path.join(host.dir, 'done-a.png');
