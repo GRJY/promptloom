@@ -337,7 +337,7 @@
         <h2 class="mono">${esc(j.file)}</h2>
         <button class="close" data-act="closeDrawer" aria-label="${t('close')}">×</button>
       </div>
-      <div class="preview">${j.output ? `<img src="${img(j.output)}" alt="">` : `<span class="muted">${esc(status)}</span>`}</div>
+      <div class="preview">${j.output ? `<button class="zoom" data-act="lightbox" data-src="${esc(img(j.output))}" title="${t('fullSize')}"><img src="${img(j.output)}" alt=""></button>` : `<span class="muted">${esc(status)}</span>`}</div>
       <dl>
         <div><dt>${t('status')}</dt><dd><span class="pill ${j.status}">${esc(status)}</span>${j.lowQuality ? ` <span class="pill warn">${t('blurry')}</span>` : ''}</dd></div>
         ${j.aspect ? `<div><dt>${t('aspect')}</dt><dd class="mono">${esc(j.aspect)}${j.transparent ? ' · ' + t('transparent') : ''}</dd></div>` : ''}
@@ -577,6 +577,13 @@
     const { act: a, id } = b.dataset;
     switch (a) {
       case 'setLang': await act('settings:patch', { lang: b.dataset.lang }); animateNext = true; await refresh(); return;
+      case 'lightbox': {
+        const lb = $('#lightbox');
+        lb.innerHTML = `<img src="${b.dataset.src}" alt=""><button class="close" data-act="closeLightbox" aria-label="${t('close')}">×</button>`;
+        lb.classList.add('open');
+        return;
+      }
+      case 'closeLightbox': $('#lightbox').classList.remove('open'); $('#lightbox').innerHTML = ''; return;
       case 'openJob': drawer = id; renderDrawer(); return;
       case 'closeDrawer': drawer = null; renderDrawer(); return;
       case 'selectSource': selected = id; filter = 'all'; animateNext = true; render(); return;
@@ -603,6 +610,7 @@
   });
 
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && $('#lightbox').classList.contains('open')) { $('#lightbox').classList.remove('open'); $('#lightbox').innerHTML = ''; return; }
     if (e.key === 'Escape' && drawer) { drawer = null; renderDrawer(); }
   });
 

@@ -61,6 +61,8 @@ function cgSend() {
 
 function cgState(before) {
   const main = document.querySelector('main') || document.body;
+  // Gizli pencerede tembel yüklenen görseller hiç yüklenmeyebilir: zorla yükle.
+  for (const i of main.querySelectorAll('img[loading="lazy"]')) i.loading = 'eager';
   const txt = main.innerText || '';
   const tail = txt.slice(-1200);
   const limit = /(reached|hit) (your|the) .*limit|image generation limit|rate limit|too many (images|requests)|sınır(ına|ınıza)? ulaş|limitine ulaş|daha sonra tekrar dene/i.test(tail);

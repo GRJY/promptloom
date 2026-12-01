@@ -67,7 +67,7 @@ window.I18N = {
     cmdLabel: 'Ara ya da komut ver', cmdPlaceholder: 'Ara ya da komut yaz: “27’den itibaren üret”, “hatalıları yeniden üret”, “durdur” ya da ChatGPT’ye bir görsel tarifi yaz, Enter’a bas', send: 'Gönder', cmdWorking: 'Anlaşılıyor…', noMatchCmd: 'Bununla eşleşen görsel yok. Komut olarak uygulamak için Enter’a bas.', noMatch: 'Bu süzgeçle eşleşen görsel yok.', noItems: 'Bu kaynakta henüz prompt yok.',
     queueAll: '{n} bekleyeni sıraya al', retryAll: '{n} tanesini yeniden üret',
     enqueue: 'Sıraya al', regenerate: 'Yeniden üret', skip: 'Atla', copyPrompt: 'Promptu kopyala', openFile: 'Aç', show: 'Klasörde göster', chat: 'Sohbeti aç',
-    close: 'Kapat', status: 'Durum', aspect: 'Oran', transparent: 'şeffaf', usedIn: 'Kullanım', tries: 'Deneme', prompt: 'Prompt',
+    close: 'Kapat', fullSize: 'Tam boyutta aç', status: 'Durum', aspect: 'Oran', transparent: 'şeffaf', usedIn: 'Kullanım', tries: 'Deneme', prompt: 'Prompt',
 
     accountsSub: 'Her hesap Promptloom içinde kendi ayrı oturumunda durur. Giriş, hizmetin kendi sayfasında yapılır; parolan uygulamaya gelmez.',
     addAnother: 'Bir tane daha ekle',
@@ -175,7 +175,7 @@ window.I18N = {
     cmdLabel: 'Search or give a command', cmdPlaceholder: 'Search or type a command: “start from 27”, “regenerate failed”, “pause”, or write an image prompt for ChatGPT, then Enter', send: 'Send', cmdWorking: 'Thinking…', noMatchCmd: 'No image matches. Press Enter to run it as a command.', noMatch: 'Nothing matches this filter.', noItems: 'No prompts in this source yet.',
     queueAll: 'Queue {n} pending', retryAll: 'Regenerate {n}',
     enqueue: 'Queue', regenerate: 'Regenerate', skip: 'Skip', copyPrompt: 'Copy prompt', openFile: 'Open', show: 'Show in folder', chat: 'Open chat',
-    close: 'Close', status: 'Status', aspect: 'Ratio', transparent: 'transparent', usedIn: 'Used in', tries: 'Attempts', prompt: 'Prompt',
+    close: 'Close', fullSize: 'Open full size', status: 'Status', aspect: 'Ratio', transparent: 'transparent', usedIn: 'Used in', tries: 'Attempts', prompt: 'Prompt',
 
     accountsSub: 'Each account lives in its own separate session inside Promptloom. You sign in on the service’s own page; your password never reaches the app.',
     addAnother: 'Add another',

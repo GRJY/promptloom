@@ -181,21 +181,18 @@ async function tabCount(ref) {
   return Number(out) || 0;
 }
 
-// Pencereyi gizler (Dock'a küçültür) ya da geri getirir. Küçültme bazen tutmuyor:
-// doğrulanır, tutmazsa pencere tamamen görünmez yapılır.
-async function setMinimized(ref, minimized) {
+// Pencereyi tamamen gizler (Dock'a da inmez) ya da geri getirir. Küçültme
+// kullanılmaz: küçültülmüş pencerede ChatGPT sayfası düzgün çizilmiyor; gizli
+// pencerede ise sayfa yüklenir ve işler aksamadan sürer.
+async function setMinimized(ref, hidden) {
   const W = String(ref.windowId);
-  if (!minimized) {
+  if (!hidden) {
     await osa(['on run argv', `tell application "${ref.app}"`, 'set w to window id (item 1 of argv as integer)',
-      'set visible of w to true', 'set minimized of w to false', 'set index of w to 1', 'activate', 'end tell', 'end run'], [W]);
+      'set minimized of w to false', 'set visible of w to true', 'set index of w to 1', 'activate', 'end tell', 'end run'], [W]);
     return;
   }
-  for (let i = 0; i < 3; i++) {
-    const out = await osa(['on run argv', `tell application "${ref.app}"`, 'set w to window id (item 1 of argv as integer)',
-      'if minimized of w is false then set minimized of w to true', 'delay 0.8', 'return (minimized of w) as text', 'end tell', 'end run'], [W], 15000).catch(() => 'false');
-    if (out === 'true') return;
-  }
-  await osa(['on run argv', `tell application "${ref.app}" to set visible of window id (item 1 of argv as integer) to false`, 'end run'], [W]).catch(() => {});
+  await osa(['on run argv', `tell application "${ref.app}"`, 'set w to window id (item 1 of argv as integer)',
+    'if minimized of w then set minimized of w to false', 'set visible of w to false', 'end tell', 'end run'], [W], 15000).catch(() => {});
 }
 
 // Bağlı pencereyle aynı Chrome profilinde yeni, boş bir pencere açar ve kimliğini
