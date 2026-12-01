@@ -15,7 +15,7 @@ async function cgComposer() {
 }
 
 function cgImages() {
-  return [...document.querySelectorAll('main img')].map((i) => i.currentSrc || i.src);
+  return [...document.querySelectorAll('img')].map((i) => i.currentSrc || i.src);
 }
 
 function cgPaste(text) {
@@ -62,7 +62,7 @@ function cgSend() {
 function cgState(before) {
   const main = document.querySelector('main') || document.body;
   // Gizli pencerede tembel yüklenen görseller hiç yüklenmeyebilir: zorla yükle.
-  for (const i of main.querySelectorAll('img[loading="lazy"]')) i.loading = 'eager';
+  for (const i of document.querySelectorAll('img[loading="lazy"]')) i.loading = 'eager';
   const txt = main.innerText || '';
   const tail = txt.slice(-1200);
   const limit = /(reached|hit) (your|the) .*limit|image generation limit|rate limit|too many (images|requests)|sınır(ına|ınıza)? ulaş|limitine ulaş|daha sonra tekrar dene/i.test(tail);
@@ -70,8 +70,13 @@ function cgState(before) {
     || !!document.querySelector('[data-testid="stop-button"], button[aria-label*="Stop" i], button[aria-label*="Durdur"]');
   const refused = /can't (help|create|generate) (with )?(that|this)|violat(es|e) our (content )?polic|içerik politika|bu isteğe yardımcı olamam/i.test(tail);
   const seen = new Set(before);
-  const imgs = [...main.querySelectorAll('img')]
-    .filter((i) => i.complete && i.naturalWidth >= 400 && i.naturalHeight >= 300 && !seen.has(i.currentSrc || i.src))
+  // ChatGPT üretilen görseli sohbet alanının dışındaki bir katmanda, çoğu zaman
+  // blob: adresiyle gösteriyor; bu yüzden bütün sayfaya bakılır.
+  const generated = (i) => /Oluşturulan görsel|Generated image|Created image|Image generated|Görsel \d|Image \d/i.test(i.alt || '')
+    || /^blob:https:\/\/chatgpt\.com\//.test(i.currentSrc || i.src)
+    || /oaiusercontent|estuary|backend-api\/(files|estuary)/.test(i.currentSrc || i.src);
+  const imgs = [...document.querySelectorAll('img')]
+    .filter((i) => i.complete && i.naturalWidth >= 400 && i.naturalHeight >= 300 && !seen.has(i.currentSrc || i.src) && generated(i))
     .map((i) => ({ src: i.currentSrc || i.src, w: i.naturalWidth, h: i.naturalHeight }));
   const uniq = [...new Map(imgs.map((i) => [i.src, i])).values()];
   return { limit, generating, refused, imgs: uniq, tail: tail.slice(-300) };

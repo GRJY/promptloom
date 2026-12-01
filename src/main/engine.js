@@ -341,9 +341,11 @@ class Accounts {
       if (!s) continue;
       if (s.limit) throw fail('ChatGPT görsel sınırına ulaşıldı.', 'LIMIT', { retryAt: Date.now() + P.parseRetry(s.tail) });
       if (s.refused && !s.imgs.length && !s.generating) throw fail('ChatGPT bu promptu reddetti.', 'REFUSED');
-      if (s.imgs.length && !s.generating) {
+      if (s.imgs.length) {
+        // Gizli pencerede "Durdur/Düşünüyor" göstergesi takılı kalabiliyor: görsel
+        // 10 sn hiç değişmezse bitmiş say (gösterge kalktıysa 3 sn yeter).
         const sig = s.imgs.map((i) => i.src + i.w).join('|');
-        if (sig === last) { if (Date.now() - stableSince > 3000) break; } else { last = sig; stableSince = Date.now(); }
+        if (sig === last) { if (Date.now() - stableSince > (s.generating ? 10000 : 3000)) break; } else { last = sig; stableSince = Date.now(); }
       }
     }
     const final = await exec(wc, P.cgState, before);
@@ -476,9 +478,11 @@ class Accounts {
       if (!s) continue;
       if (s.limit) throw fail('ChatGPT görsel sınırına ulaşıldı.', 'LIMIT', { retryAt: Date.now() + P.parseRetry(s.tail) });
       if (s.refused && !s.imgs.length && !s.generating) throw fail('ChatGPT bu promptu reddetti.', 'REFUSED');
-      if (s.imgs.length && !s.generating) {
+      if (s.imgs.length) {
+        // Gizli pencerede "Durdur/Düşünüyor" göstergesi takılı kalabiliyor: görsel
+        // 10 sn hiç değişmezse bitmiş say (gösterge kalktıysa 3 sn yeter).
         const sig = s.imgs.map((i) => i.src + i.w).join('|');
-        if (sig === last) { if (Date.now() - stableSince > 3000) break; } else { last = sig; stableSince = Date.now(); }
+        if (sig === last) { if (Date.now() - stableSince > (s.generating ? 10000 : 3000)) break; } else { last = sig; stableSince = Date.now(); }
       }
     }
     const final = await C.run(ref, P.cgState, [before]);
