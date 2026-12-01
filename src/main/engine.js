@@ -13,6 +13,7 @@
 const crypto = require('crypto');
 const http = require('http');
 const C = require('./chromemac');
+const { menuGuideHtml } = require('./guide');
 const { BrowserWindow, session } = require('electron');
 const P = require('./pagefns');
 
@@ -521,12 +522,13 @@ class Accounts {
           this.emit('signedIn', { id: a.id });
           break;
         }
-        st.state = 'searching';
+        if (st.state !== 'searching') { st.state = 'searching'; this.emit('accounts'); }
       } catch (e) {
-        st.state = e.code === 'JS_OFF' ? 'js_off' : e.code === 'NO_AUTOMATION' ? 'no_automation' : 'searching';
+        const next = e.code === 'JS_OFF' ? 'js_off' : e.code === 'NO_AUTOMATION' ? 'no_automation' : 'searching';
+        st.browser = (await C.findTab(`/bagla/${code}`).catch(() => null))?.app || st.browser || '';
+        if (next !== st.state) { st.state = next; this.emit('accounts'); }
         st.error = e.message;
       }
-      this.emit('accounts');
       await sleep(2000);
     }
     st.running = false;
@@ -561,7 +563,7 @@ class Accounts {
       const st = this.pairing.get(code);
       if (m[2]) {
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-        return res.end(JSON.stringify({ state: st ? st.state : (a ? 'searching' : 'gone') }));
+        return res.end(JSON.stringify({ state: st ? st.state : (a ? 'searching' : 'gone'), browser: st ? st.browser || '' : '' }));
       }
       if (a) this.pairHit(code);
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
@@ -595,9 +597,13 @@ class Accounts {
 const PAIR_JS = `(function(){
   var root=document.querySelector('[data-code]'); if(!root||!root.dataset.code) return;
   var code=root.dataset.code;
+  var ua=navigator.userAgent;
+  if(/Firefox\//.test(ua)) document.documentElement.dataset.unsupported='1';
+  if(/Safari\//.test(ua)&&!/Chrome\/|Chromium\/|Edg\//.test(ua)) document.documentElement.dataset.browser='Safari';
   function tick(){
     fetch('/bagla/'+code+'/status',{cache:'no-store'}).then(function(r){return r.json();}).then(function(j){
       document.documentElement.dataset.state=j.state;
+      if(j.browser) document.documentElement.dataset.browser=j.browser;
       if(j.state!=='paired'&&j.state!=='gone') setTimeout(tick,1200);
     }).catch(function(){setTimeout(tick,2000);});
   }
@@ -612,14 +618,20 @@ function pairPage(a, code) {
     <h1>Bu Chrome penceresi ${esc(name)} hesabı olarak bağlanıyor</h1>
     <p class="lead">Bu sekmeyi ${esc(name)} hesabının açık olduğu pencerede açtıysan doğru yerdesin. Promptloom işleri bu pencerede, senin oturumunla yapacak.</p>
     <p class="s searching"><span class="spin"></span>Pencere aranıyor…</p>
-    <div class="s js_off">
-      <h2>Chrome’da bir ayarı aç (bir kez)</h2>
-      <p>Üstteki menü çubuğunda <b>Görünüm → Geliştirici → Apple Events’ten JavaScript’e izin ver</b>’i işaretle. Bu sayfa kendiliğinden devam eder.</p>
+    <div class="s js_off safari-only">
+      <h2>Safari’de bir ayarı aç (bir kez)</h2>
+      <p>1) Menü çubuğunda <b>Safari → Ayarlar → Gelişmiş</b>’e git ve en alttaki <b>“Web geliştiricileri için özellikleri göster”</b>i işaretle.<br>2) Menü çubuğunda yeni çıkan <b>Geliştir</b> menüsünü aç ve <b>“Apple Events’ten JavaScript’e izin ver”</b>e tıkla. Bu sayfa kendiliğinden devam eder.</p>
+    </div>
+    <div class="s js_off chrome-only">
+      <h2>Chrome’da bir ayarı aç (bu profilde bir kez)</h2>
+      <p>Ekranın en üstündeki menü çubuğunda <b>Görünüm</b>’e tıkla, <b>Geliştirici</b>’nin üzerine gel ve en alttaki <b>Apple Events’ten JavaScript’e izin ver</b>’e tıkla. “Geliştirici Araçları” değil. Bu sayfa kendiliğinden devam eder.</p>
+      <div class="guide">${menuGuideHtml()}</div>
     </div>
     <div class="s no_automation">
       <h2>macOS izni gerekiyor</h2>
       <p><b>Sistem Ayarları → Gizlilik ve Güvenlik → Otomasyon</b>’da Promptloom altında Chrome’u işaretle. Bu sayfa kendiliğinden devam eder.</p>
     </div>
+    <div class="unsupported js_off" style="margin-bottom:16px">Bu tarayıcı desteklenmiyor. Linki <b>Chrome</b> ya da <b>Safari</b>’de, hesabın açık olduğu pencerede aç.</div>
     <p class="s paired ok">Bağlandı. Bu sekme birazdan ${esc(name)}’ye geçecek; Promptloom’a dönebilirsin.</p>`;
   return `<!doctype html><html lang="tr" data-state="searching"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Promptloom · bağlanıyor</title>
@@ -627,13 +639,16 @@ function pairPage(a, code) {
   :root { color-scheme: light dark; --bg:#fbfbfa; --ink:#1c1c1a; --ink2:#5d5d58; --line:#e4e3df; --accent:#1f6b55; --warn:#9a5400; --warn-soft:#f7ecdc; }
   @media (prefers-color-scheme: dark) { :root { --bg:#161615; --ink:#ecebe7; --ink2:#a8a7a1; --line:#2c2c2a; --accent:#5fbf9c; --warn:#e2a65e; --warn-soft:#30261a; } }
   body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 -apple-system, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
-  main { max-width:620px; margin:0 auto; padding:72px 24px; }
+  main { max-width:800px; margin:0 auto; padding:64px 24px; }
+  .guide { margin-top:16px; overflow-x:auto; }
   .brand { display:flex; align-items:center; gap:10px; font-weight:600; margin-bottom:40px; } .brand img { width:28px; height:28px; }
   .kicker { margin:0 0 6px; font-size:12px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--ink2); }
   h1 { margin:0 0 12px; font-size:30px; line-height:1.15; letter-spacing:-.025em; font-weight:600; }
   h2 { margin:0 0 6px; font-size:16px; }
   .lead { margin:0 0 28px; color:var(--ink2); }
   .s { display:none; } .js_off, .no_automation { background:var(--warn-soft); color:var(--ink); padding:16px 18px; border-radius:8px; }
+  html[data-browser="Safari"] .chrome-only, html:not([data-browser="Safari"]) .safari-only { display:none !important; }
+  .unsupported { display:none; } html[data-unsupported="1"] .unsupported { display:block; }
   html[data-state="searching"] .searching, html[data-state="js_off"] .js_off, html[data-state="no_automation"] .no_automation, html[data-state="paired"] .paired { display:block; }
   .searching { color:var(--ink2); display:none; align-items:center; gap:10px; } html[data-state="searching"] .searching { display:flex; }
   .ok { color:var(--accent); font-weight:600; font-size:17px; }

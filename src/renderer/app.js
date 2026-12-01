@@ -106,7 +106,10 @@
         <li><span class="n">2</span><div><b>${t('lk2')}</b>
           <div class="linkrow"><input class="mono" readonly value="${esc(a.link)}" aria-label="${t('pairLink')}" data-select><button class="btn primary" data-act="copyText" data-text="${esc(a.link)}" data-toast="linkCopied">${t('copy')}</button></div></div></li>
       </ol>
-      <p class="muted small">${t('jsOnce')}</p>`;
+      <details class="guide">
+        <summary>${t('jsOnce')}</summary>
+        <img src="chrome-guide.png" alt="${t('jsGuideAlt')}" width="760" height="330">
+      </details>`;
   }
 
   function connectPanel(a, { compact = false } = {}) {
@@ -134,7 +137,8 @@
       state = `<span class="state warn"><span class="spin"></span>${t('a_connecting')}</span>`;
       if (a.pairState) {
         const msg = { searching: t('ps_searching'), js_off: t('ps_js_off'), no_automation: t('ps_no_automation'), paired: t('ps_paired') }[a.pairState] || '';
-        body = `<p class="${a.pairState === 'js_off' || a.pairState === 'no_automation' ? 'warnbox' : 'muted'}">${msg}</p>`;
+        body = `<p class="${a.pairState === 'js_off' || a.pairState === 'no_automation' ? 'warnbox' : 'muted'}">${msg}</p>
+          ${a.pairState === 'js_off' ? `<img class="guide-img" src="chrome-guide.png" alt="${t('jsGuideAlt')}" width="760" height="330">` : ''}`;
       } else {
         body = `
           <p class="who">${t('signInThere_' + a.kind)}</p>
@@ -497,6 +501,7 @@
 
   // ---------- çizim ----------
   let deferred = false;
+  let lastHtml = '';
   function typingInForm() {
     const a = document.activeElement;
     return a && a.closest('#view form, #view .form') && a.matches('input:not([type=checkbox]):not([readonly]),textarea,select');
@@ -513,6 +518,9 @@
     const pos = searchFocused ? document.activeElement.selectionStart : 0;
     const html = { production: viewProduction, accounts: viewAccounts, collab: viewCollab, settings: viewSettings }[view]();
     const el = $('#view');
+    // Değişen bir şey yoksa dokunma: görseller yeniden yüklenmesin, titreme olmasın.
+    if (html === lastHtml && !animateNext) return;
+    lastHtml = html;
     el.innerHTML = html;
     for (const bar of el.querySelectorAll('.meter i[data-pct]')) bar.style.width = bar.dataset.pct + '%';
     if (view === 'collab') loadThumbs();

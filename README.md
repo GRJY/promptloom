@@ -27,7 +27,9 @@ Yeni sürüm çıkınca uygulamanın sol altında haber verilir.
 
 ## Kullanım (Mac)
 
-1. **Bir kez:** Chrome'da menü çubuğundan **Görünüm → Geliştirici → Apple Events'ten JavaScript'e izin ver**'i işaretle. İlk bağlantıda macOS "Promptloom, Chrome'u denetlemek istiyor" diye sorar: **İzin Ver**.
+1. **Bir kez (her Chrome profilinde):** ekranın en üstündeki menü çubuğunda **Görünüm**'e tıkla, **Geliştirici**'nin üzerine gel, en alttaki **Apple Events'ten JavaScript'e izin ver**'e tıkla ("Geliştirici Araçları" değil). İlk bağlantıda macOS "Promptloom, Chrome'u denetlemek istiyor" diye sorar: **İzin Ver**.
+
+   ![Görünüm → Geliştirici → Apple Events'ten JavaScript'e izin ver](docs/screenshots/chrome-ayar.png)
 2. **ChatGPT:** Uygulamadaki ChatGPT linkini kopyala, ChatGPT hesabının açık olduğu Chrome penceresinde yeni sekmeye yapıştır. Birkaç saniyede "Bağlı" olur.
 3. **Claude:** Claude linkini, Claude hesabının açık olduğu pencereye yapıştır (başka bir profil olabilir).
 4. Artifact bağlantısını yapıştır. Promptlar sıraya girer, üretim kendiliğinden başlar; görseller tek tek üretilip `Resimler/Promptloom` klasörüne iner.

@@ -7,7 +7,8 @@
 // komut çalıştırır. Parola, çerez ya da oturum anahtarı uygulamaya gelmez.
 const { execFile } = require('child_process');
 
-const APPS = ['Google Chrome', 'Brave Browser', 'Microsoft Edge', 'Chromium', 'Google Chrome for Testing'];
+const APPS = ['Google Chrome', 'Brave Browser', 'Microsoft Edge', 'Chromium', 'Google Chrome for Testing', 'Safari'];
+const isSafari = (ref) => ref.app === 'Safari';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CHUNK = 400000;
 
@@ -17,7 +18,7 @@ function osa(lines, args = [], timeout = 30000) {
     execFile('osascript', argv, { timeout, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) {
         const msg = String(stderr || err.message);
-        if (/JavaScript.*(turned off|kapalı)|Apple Events.*JavaScript|AppleScript.*JavaScript/i.test(msg)) {
+        if (/JavaScript.*(turned off|kapalı)|Apple Events.*JavaScript|AppleScript.*JavaScript|do JavaScript|Allow JavaScript from Apple Events/i.test(msg)) {
           return reject(Object.assign(new Error('Chrome’da “Apple Events’ten JavaScript’e izin ver” kapalı.'), { code: 'JS_OFF' }));
         }
         if (/-1743|not allowed|izin verilmiyor|Not authorized/i.test(msg)) {
@@ -39,15 +40,25 @@ function runningApps() {
     execFile('ps', ['-axo', 'comm'], { maxBuffer: 8 * 1024 * 1024 }, (err, out) => {
       if (err) return resolve([]);
       const s = String(out);
-      resolve(APPS.filter((a) => s.includes(`/${a}.app/Contents/MacOS/${a}`)));
+      resolve(APPS.filter((a) => s.includes(`/${a}.app/Contents/MacOS/${a}\n`) || s.includes(`/${a}.app/Contents/MacOS/${a}`)));
     });
   });
 }
 
 const TAB = 'tab id (item 2 of argv as integer) of window id (item 1 of argv as integer)';
+// Safari sekmelerinin kimliği yok; pencere içindeki sıra numarası kullanılır.
+const STAB = 'tab (item 2 of argv as integer) of window id (item 1 of argv as integer)';
 
 async function findTab(needle) {
   for (const app of await runningApps()) {
+    if (app === 'Safari') {
+      const out = await osa(['on run argv', 'tell application "Safari"', 'repeat with w in windows',
+        'try', 'set n to count of tabs of w', 'repeat with i from 1 to n',
+        'if (URL of tab i of w) contains (item 1 of argv) then return ((id of w) as text) & "," & (i as text)',
+        'end repeat', 'end try', 'end repeat', 'end tell', 'return ""', 'end run'], [needle]).catch(() => '');
+      if (out) { const [w, t] = out.split(',').map(Number); return { app, windowId: w, tabId: t }; }
+      continue;
+    }
     const out = await osa([
       'on run argv',
       `tell application "${app}"`,
@@ -69,19 +80,30 @@ async function findTab(needle) {
 }
 
 function js(ref, code, timeout = 60000) {
+  if (isSafari(ref)) {
+    return osa(['on run argv', `tell application "Safari" to return do JavaScript (item 3 of argv) in ${STAB}`, 'end run'],
+      [String(ref.windowId), String(ref.tabId), code], timeout);
+  }
   return osa(['on run argv', `tell application "${ref.app}" to return execute (${TAB}) javascript (item 3 of argv)`, 'end run'],
     [String(ref.windowId), String(ref.tabId), code], timeout);
 }
 
 async function tabAlive(ref) {
+  const T = isSafari(ref) ? '(tab (item 2 of argv as integer) of window id (item 1 of argv as integer))' : '(tab id (item 2 of argv as integer) of window id (item 1 of argv as integer))';
   const out = await osa(['on run argv', `tell application "${ref.app}"`,
     'if not (exists window id (item 1 of argv as integer)) then return "nowin"',
-    'if not (exists (tab id (item 2 of argv as integer) of window id (item 1 of argv as integer))) then return "notab"',
+    `if not (exists ${T}) then return "notab"`,
     'return "ok"', 'end tell', 'end run'], [String(ref.windowId), String(ref.tabId)]).catch(() => 'nowin');
   return out;
 }
 
 async function newTab(ref, url) {
+  if (isSafari(ref)) {
+    const o = await osa(['on run argv', 'tell application "Safari"', 'tell window id (item 1 of argv as integer)',
+      'set t to make new tab at end of tabs with properties {URL:(item 2 of argv)}', 'return (index of t) as text',
+      'end tell', 'end tell', 'end run'], [String(ref.windowId), url]);
+    return Number(o);
+  }
   const out = await osa(['on run argv', `tell application "${ref.app}"`,
     'set t to make new tab at end of tabs of window id (item 1 of argv as integer) with properties {URL:(item 2 of argv)}',
     'return (id of t) as text', 'end tell', 'end run'], [String(ref.windowId), url]);
@@ -89,6 +111,19 @@ async function newTab(ref, url) {
 }
 
 async function navigate(ref, url, timeout = 60000) {
+  if (isSafari(ref)) {
+    await osa(['on run argv', `tell application "Safari" to set URL of ${STAB} to (item 3 of argv)`, 'end run'],
+      [String(ref.windowId), String(ref.tabId), url]);
+    await sleep(800);
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeout) {
+      const st = await js(ref, 'document.readyState', 10000).catch(() => '');
+      if (st === 'complete') break;
+      await sleep(400);
+    }
+    await sleep(500);
+    return;
+  }
   await osa(['on run argv', `tell application "${ref.app}" to set URL of (${TAB}) to (item 3 of argv)`, 'end run'],
     [String(ref.windowId), String(ref.tabId), url]);
   await sleep(600);
@@ -103,6 +138,7 @@ async function navigate(ref, url, timeout = 60000) {
 }
 
 async function currentUrl(ref) {
+  if (isSafari(ref)) return osa(['on run argv', `tell application "Safari" to return URL of ${STAB}`, 'end run'], [String(ref.windowId), String(ref.tabId)]);
   return osa(['on run argv', `tell application "${ref.app}" to return URL of (${TAB})`, 'end run'], [String(ref.windowId), String(ref.tabId)]);
 }
 
