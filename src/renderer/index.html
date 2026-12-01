@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' plimg: data:; style-src 'self'; script-src 'self'; connect-src 'self'">
+  <title>Promptloom</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="side">
+      <div class="drag"></div>
+      <div class="brand">promptloom</div>
+      <nav id="nav" aria-label="Bölümler"></nav>
+      <div class="worker" id="worker"></div>
+    </aside>
+    <main class="main">
+      <div class="drag drag-main"></div>
+      <div id="view"></div>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

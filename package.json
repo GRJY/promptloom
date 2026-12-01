@@ -1,0 +1,66 @@
+{
+  "name": "promptloom",
+  "productName": "Promptloom",
+  "version": "0.1.0",
+  "description": "Claude artifact'lerindeki görsel promptlarını kendi ChatGPT hesabında üretip klasöre indiren masaüstü uygulaması. API anahtarı yok, hesap bağlanır.",
+  "main": "src/main/main.js",
+  "license": "MIT",
+  "author": "GRJY",
+  "homepage": "https://github.com/GRJY/promptloom",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/GRJY/promptloom.git"
+  },
+  "scripts": {
+    "start": "electron .",
+    "check": "node scripts/check.js",
+    "test": "node --test",
+    "dist": "electron-builder --publish never",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:linux": "electron-builder --linux --publish never"
+  },
+  "dependencies": {
+    "puppeteer-core": "^25.19.0"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "io.github.grjy.promptloom",
+    "productName": "Promptloom",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "mac": {
+      "category": "public.app-category.graphics-design",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "linux": {
+      "category": "Graphics",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "maintainer": "GRJY"
+    }
+  }
+}

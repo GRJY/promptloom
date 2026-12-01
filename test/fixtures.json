@@ -1,0 +1,13 @@
+{
+  "groups": [{ "id": "A", "title": "Hero" }],
+  "rules": ["Örnek kural"],
+  "styles": { "PHOTO": "Photorealistic documentary travel photograph." },
+  "items": [
+    { "no": 1, "file": "hero-sky.jpg", "group": "A", "size": "3840×2160 (16:9)", "alpha": "Hayır", "use": "Hero gökyüzü",
+      "prompt": "An open morning sky over a quiet valley, pale blue overhead turning warm near the hills, a few soft clouds. No text, no logos." },
+    { "no": 2, "file": "pine-cutout.png", "group": "A", "size": "2000×2600 (10:13)", "alpha": "Evet (zemin şeffaf)", "use": "Ağaç katmanı",
+      "prompt": "A single black pine tree isolated on a fully transparent background, crisp edges, natural light from the left. No text." },
+    { "no": 3, "file": "story-poster.jpg", "group": "A", "size": "1080×1920", "alpha": "Hayır", "use": "Dikey video posteri",
+      "prompt": "A vertical lakeside scene at blue hour with a wooden jetty leading into calm water, soft mist, documentary style. No text." }
+  ]
+}
