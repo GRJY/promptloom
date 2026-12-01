@@ -8,6 +8,25 @@ API anahtarı ya da token yok: Claude ve ChatGPT hesaplarını kendi tarayıcı 
 
 *[English below](#english)*
 
+## İndir
+
+| Bilgisayarın | İndir |
+| --- | --- |
+| Mac (M1, M2, M3, M4) | [Promptloom-mac-arm64.dmg](https://github.com/GRJY/promptloom/releases/latest/download/Promptloom-mac-arm64.dmg) |
+| Mac (Intel) | [Promptloom-mac-x64.dmg](https://github.com/GRJY/promptloom/releases/latest/download/Promptloom-mac-x64.dmg) |
+| Windows | [Promptloom-win-x64.exe](https://github.com/GRJY/promptloom/releases/latest/download/Promptloom-win-x64.exe) |
+| Linux | [AppImage](https://github.com/GRJY/promptloom/releases/latest/download/Promptloom-linux-x86_64.AppImage) · [deb](https://github.com/GRJY/promptloom/releases/latest/download/Promptloom-linux-amd64.deb) |
+
+**Kurulum**
+
+- **Mac:** `.dmg`'yi aç, Promptloom'u Uygulamalar klasörüne sürükle. İlk açılışta "açılamıyor" derse: *Sistem Ayarları → Gizlilik ve Güvenlik → Yine de Aç*.
+- **Windows:** `.exe`'yi çalıştır. "Windows bilgisayarınızı korudu" çıkarsa: *Ek bilgi → Yine de çalıştır*.
+- **Linux:** AppImage'a sağ tıkla → *Çalıştırılabilir yap* → aç. Ya da: `sudo apt install ./Promptloom-linux-amd64.deb`
+
+Bilgisayarında **Chrome, Edge ya da Brave** olması yeterli.
+
+**Kullanım:** Claude'u bağla → ChatGPT'yi bağla → artifact bağlantısını yapıştır → **Başlat**. Görseller `Resimler/Promptloom` klasörüne iner.
+
 ## Ne yapar
 
 1. **Artifact'i okur.** `https://claude.ai/artifact/…` bağlantısını yapıştırırsın. Uygulama artifact'i bağlı Claude oturumunla açar, içindeki prompt listesini (ör. `prompts.json`) bulur; dosya adı, oran, şeffaf arka plan gibi alanları çıkarır. Liste tanınmayan bir biçimdeyse sayfa metnini Claude Code'a verip yapılandırılmış listeye çevirir.
@@ -37,15 +56,12 @@ Sunucu yalnızca yerel bağlantı kabul eder, uygulamanın ürettiği anahtarı 
 
 Bağlantı yerel ağda düz HTTP'dir. Farklı ağlardaysanız Tailscale gibi bir özel ağ kullanın; portu internete açmayın.
 
-## Kurulum
+## Gerekenler
 
-[Releases](https://github.com/GRJY/promptloom/releases) sayfasından işletim sistemine uygun paketi indir (`.dmg`, `.exe`, `.AppImage`, `.deb`).
+- **Chrome, Edge, Brave ya da Chromium.** Hesap pencereleri bunlardan biriyle, uygulamaya özel ayrı profillerde açılır; kendi tarayıcı profilin etkilenmez.
+- İsteğe bağlı: **[Claude Code](https://claude.com/claude-code)**. Yalnızca Claude Code eşitlemesi ve tanınmayan biçimdeki artifact'leri ayrıştırmak için.
 
-Gerekenler:
-- **Chrome, Edge, Brave ya da Chromium** (hesap pencereleri bunlardan biriyle açılır; uygulama ayrı profiller kullanır, kendi tarayıcı profilin etkilenmez).
-- İsteğe bağlı: **[Claude Code](https://claude.com/claude-code)**. Yalnızca MCP eşitlemesi ve tanınmayan biçimdeki artifact'leri ayrıştırmak için.
-
-Paketler imzasız. macOS ilk açılışta uyarırsa uygulamaya sağ tıklayıp **Aç**'ı seç; Windows SmartScreen'de **Ek bilgi → Yine de çalıştır**.
+Paketler imzasızdır; ilk açılıştaki uyarı bu yüzden çıkar (yukarıdaki *Kurulum* adımları).
 
 ### Kaynaktan çalıştırma
 
@@ -109,5 +125,7 @@ Promptloom is a desktop app (Windows, macOS, Linux) that takes the image prompts
 - **Saves** with the right name, optional center-crop to the requested ratio, JPEG/PNG conversion.
 - **Claude Code bridge**: a local MCP server (`promptloom_enqueue_prompts`, `promptloom_watch_artifact`, …). Say "send the images in this artifact to Promptloom" in Claude Code.
 - **Collaboration**: several Claude accounts feed one ChatGPT queue, on one machine or across machines on a LAN with single-use pairing codes.
+
+**Download:** [Mac (Apple Silicon)](https://github.com/GRJY/promptloom/releases/latest/download/Promptloom-mac-arm64.dmg) · [Mac (Intel)](https://github.com/GRJY/promptloom/releases/latest/download/Promptloom-mac-x64.dmg) · [Windows](https://github.com/GRJY/promptloom/releases/latest/download/Promptloom-win-x64.exe) · [Linux AppImage](https://github.com/GRJY/promptloom/releases/latest/download/Promptloom-linux-x86_64.AppImage) · [Linux deb](https://github.com/GRJY/promptloom/releases/latest/download/Promptloom-linux-amd64.deb). Unsigned builds: on macOS use *System Settings → Privacy & Security → Open Anyway*; on Windows *More info → Run anyway*.
 
 Requires Chrome, Edge, Brave or Chromium. Claude Code is optional. Builds are unsigned. Automating a web UI may conflict with a provider's terms; use it with your own account at your own risk. Not affiliated with Anthropic or OpenAI.

@@ -31,7 +31,6 @@ jobs:
           name: promptloom-${{ matrix.os }}
           path: |
             dist/*.dmg
-            dist/*.zip
             dist/*.exe
             dist/*.AppImage
             dist/*.deb
