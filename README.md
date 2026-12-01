@@ -2,7 +2,7 @@
 
 Claude artifact'lerindeki görsel promptlarını **kendi ChatGPT hesabında** üretip doğru dosya adıyla klasöre indiren masaüstü uygulaması. Windows, macOS ve Linux'ta çalışır.
 
-Token, API anahtarı, eklenti ya da Chrome yok. **ChatGPT'ye bağlan** ve **Claude'a bağlan** düğmelerine basınca uygulamanın içinde birer pencere açılır; istediğin hesaplarla (farklı olabilirler) bir kez giriş yaparsın, gerisi kendiliğinden yürür.
+Token, API anahtarı ya da eklenti yok, şifre de gerekmez. Uygulama ChatGPT ve Claude için birer **link** verir; linki, o hesabın zaten açık olduğu Chrome penceresine yapıştırırsın. Promptloom işi o pencerede, senin kendi oturumunla yapar. ChatGPT ve Claude farklı hesaplar, farklı Chrome profilleri olabilir.
 
 ![Kurulum ekranı](docs/screenshots/setup.png)
 
@@ -25,19 +25,20 @@ Token, API anahtarı, eklenti ya da Chrome yok. **ChatGPT'ye bağlan** ve **Clau
 
 Yeni sürüm çıkınca uygulamanın sol altında haber verilir.
 
-## Kullanım
+## Kullanım (Mac)
 
-1. **ChatGPT'ye bağlan**'a bas, açılan pencerede ChatGPT'ye gir. Pencere kendiliğinden kapanır.
-2. **Claude'a bağlan**'a bas, Claude'a gir (farklı bir hesap olabilir).
-3. Artifact bağlantısını yapıştır. Promptlar sıraya girer ve üretim kendiliğinden başlar; görseller tek tek üretilip `Resimler/Promptloom` klasörüne iner.
+1. **Bir kez:** Chrome'da menü çubuğundan **Görünüm → Geliştirici → Apple Events'ten JavaScript'e izin ver**'i işaretle. İlk bağlantıda macOS "Promptloom, Chrome'u denetlemek istiyor" diye sorar: **İzin Ver**.
+2. **ChatGPT:** Uygulamadaki ChatGPT linkini kopyala, ChatGPT hesabının açık olduğu Chrome penceresinde yeni sekmeye yapıştır. Birkaç saniyede "Bağlı" olur.
+3. **Claude:** Claude linkini, Claude hesabının açık olduğu pencereye yapıştır (başka bir profil olabilir).
+4. Artifact bağlantısını yapıştır. Promptlar sıraya girer, üretim kendiliğinden başlar; görseller tek tek üretilip `Resimler/Promptloom` klasörüne iner.
 
-Google ile giriş gömülü pencerede takılırsa e-posta ile girişi seç.
+Promptloom bağlı pencerede kendi sekmesini kullanır; o pencereyi kapatırsan linki yeniden yapıştırman yeter. Windows ve Linux'ta (ya da istersen Mac'te de) **Promptloom içinde giriş yap** seçeneği var: uygulamanın içinde bir pencere açılır, hesaba bir kez girersin.
 
 ## Ne yapar
 
 1. **Artifact'i okur.** Artifact, Claude'un bağlı olduğu profilde açılır; içindeki prompt listesi (ör. `prompts.json`) dosya adı, oran ve şeffaf arka plan bilgisiyle çıkarılır. Liste tanınmayan bir biçimdeyse metin Claude Code'a verilip ayrıştırılır.
 2. **Dinler.** Dinleme açıksa artifact düzenli aralıkla yeniden okunur; yeni promptlar kendiliğinden sıraya girer. Klasörde zaten olan görseller "Hazır" sayılır, böylece "84 görselden 12'si üretildi" doğru görünür.
-3. **Üretir.** Uygulamanın içindeki görünmez bir pencerede yeni ChatGPT sohbeti açar, promptu yapıştırır, görsel bitince indirir. Görseller **tek tek** üretilir: biri bitip kaydedilmeden sıradaki başlamaz. İstersen "Pencereyi göster" ile izleyebilirsin.
+3. **Üretir.** Bağlı Chrome penceresinde yeni ChatGPT sohbeti açar, promptu yapıştırır, görsel bitince indirir. Görseller **tek tek** üretilir: biri bitip kaydedilmeden sıradaki başlamaz.
 4. **Kalite kontrolü yapar.** Görsel çamur gibi/bulanık ya da düşük çözünürlüklü çıkarsa **yeni bir ChatGPT sohbetinde** yeniden üretilir; en keskini saklanır. Ölçü göreli olduğu için sade bir logo ya da sisli bir manzara yanlışlıkla "bulanık" sayılmaz (55 gerçek ChatGPT görselinde sıfır yanlış alarm).
 5. **Birebir kaydeder.** Görsel ChatGPT'den geldiği gibi, bayt bayt kaydedilir: yeniden sıkıştırma ya da boyutlandırma yok. Dosya artifact'teki adla yazılır, uzantı gerçek dosya türüne göre seçilir. İstersen orana kırpılmış ayrı bir kopya da `kirpilmis/` klasörüne konur.
 
@@ -59,8 +60,9 @@ Claude Code artifact'i kendi aracıyla okur ve uygulamanın yerel MCP sunucusuna
 
 ## Güvenlik
 
-- Giriş, hizmetin kendi sayfasında yapılır; parolan uygulamaya gelmez. Her hesap uygulamanın içinde ayrı, yalıtılmış bir oturumda durur. **Hesabı değiştir** o oturumu siler.
-- Uygulama yalnızca sonucu (prompt listesi, görsel) işler; oturum bilgileri hiçbir yere gönderilmez.
+- Parolan ve çerezlerin uygulamaya gelmez. Chrome modunda Promptloom yalnızca bağladığın pencerede sayfa içi komut çalıştırır ve sonucu (prompt listesi, görsel) alır.
+- "Apple Events'ten JavaScript'e izin ver" ayarı açıkken, macOS'ta Otomasyon izni verdiğin uygulamalar Chrome'da sayfa içi komut çalıştırabilir. Promptloom'u kullanmadığın zamanlarda kapatabilirsin.
+- Bağlantı linki yalnızca `127.0.0.1`'de çalışır ve tek kullanımlıktır; **Hesabı değiştir** yeni bir link üretir.
 
 ## Bilinmesi gerekenler
 
@@ -81,7 +83,8 @@ npm run dist   # bu işletim sistemi için paket
 
 | Klasör / dosya | Görev |
 | --- | --- |
-| `src/main/engine.js` | Hesaplar, uygulama içi giriş ve çalışma pencereleri, üretim, artifact okuma |
+| `src/main/engine.js` | Hesaplar, bağlantı linki, üretim ve artifact okuma (Chrome ya da uygulama içi) |
+| `src/main/chromemac.js` | macOS'ta kullanıcının Chrome penceresini Apple Events ile sürme |
 | `src/main/pagefns.js` | ChatGPT/Claude sayfasının içinde çalışan işlevler (yapıştır, bekle, indir) |
 | `src/main/queue.js` | Sıra, işçi, kalite kontrolü, kaydetme |
 | `src/main/quality.js` | Bulanıklık/çamur ölçümü |
@@ -96,7 +99,7 @@ Lisans: MIT
 
 ## English
 
-Promptloom is a desktop app (Windows, macOS, Linux) that takes the image prompts in a Claude artifact, generates them in **your own ChatGPT account** and saves each image byte for byte under the file name the artifact asks for. No API keys, no extension, no Chrome: press **Connect ChatGPT** and **Connect Claude**, sign in once in the window that opens (they can be different accounts), and it runs on its own, one image at a time.
+Promptloom is a desktop app (Windows, macOS, Linux) that takes the image prompts in a Claude artifact, generates them in **your own ChatGPT account** and saves each image byte for byte under the file name the artifact asks for. No API keys, no extension, no passwords: on a Mac the app gives you a link per account, you paste it into the Chrome window where that account is already signed in (once: View → Developer → Allow JavaScript from Apple Events), and it works there with your own session, one image at a time. On Windows/Linux you sign in once inside the app.
 
 **Download:** [Mac (Apple Silicon)](https://github.com/GRJY/promptloom/releases/latest/download/Promptloom-mac-arm64.dmg) · [Mac (Intel)](https://github.com/GRJY/promptloom/releases/latest/download/Promptloom-mac-x64.dmg) · [Windows](https://github.com/GRJY/promptloom/releases/latest/download/Promptloom-win-x64.exe) · [Linux AppImage](https://github.com/GRJY/promptloom/releases/latest/download/Promptloom-linux-x86_64.AppImage) · [Linux deb](https://github.com/GRJY/promptloom/releases/latest/download/Promptloom-linux-amd64.deb). Unsigned builds: on macOS use *System Settings → Privacy & Security → Open Anyway*; on Windows *More info → Run anyway*.
 

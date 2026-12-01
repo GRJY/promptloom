@@ -1,13 +1,18 @@
 'use strict';
-// Hesaplar ve uygulama içi tarayıcı.
+// Hesaplar. İki bağlanma yolu var:
 //
-// Her hesap (ChatGPT ya da Claude) Promptloom'un içinde kendi yalıtılmış
-// oturumunda yaşar (Electron "persist:" bölümü). Kullanıcı "Bağla"ya basınca
-// açılan pencerede istediği hesapla bir kez giriş yapar; çerezler o bölümde
-// kalır. İşler (görsel üret, artifact oku) aynı oturumda, görünmez bir çalışma
-// penceresinde yapılır. Chrome başlatılmaz, eklenti gerekmez, parola uygulamaya
-// hiç gelmez (giriş sayfası hizmetin kendi sayfasıdır).
+// 1) Chrome (macOS, varsayılan): uygulama her hesap için bir link verir
+//    (http://127.0.0.1:<port>/bagla/<kod>). Kullanıcı linki, o hesabın zaten açık
+//    olduğu Chrome penceresine yapıştırır; uygulama o pencereyi bulur ve işleri
+//    orada, kullanıcının kendi oturumuyla yapar (chromemac.js, Apple Events).
+//    Şifre gerekmez, eklenti yok.
+// 2) Uygulama içi (her işletim sistemi): Promptloom'un içinde bir pencere açılır,
+//    hesaba bir kez girilir; çerezler o hesaba ayrılmış oturumda kalır.
+//
+// Her iki yolda da parola, çerez ya da oturum anahtarı uygulamadan dışarı çıkmaz.
 const crypto = require('crypto');
+const http = require('http');
+const C = require('./chromemac');
 const { BrowserWindow, session } = require('electron');
 const P = require('./pagefns');
 
@@ -15,6 +20,9 @@ const NAMES = { chatgpt: 'ChatGPT', claude: 'Claude' };
 const HOME = { chatgpt: 'https://chatgpt.com/', claude: 'https://claude.ai/new' };
 const LOGIN = { chatgpt: 'https://chatgpt.com/auth/login', claude: 'https://claude.ai/login' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const code6 = () => [...crypto.randomBytes(6)].map((b) => ALPHABET[b % ALPHABET.length]).join('');
+const CHROME_OK = process.platform === 'darwin';
 
 function fail(message, code, extra) {
   return Object.assign(new Error(message), { code }, extra || {});
@@ -44,7 +52,16 @@ class Accounts {
     this.login = new Map();   // id -> giriş penceresi
     this.work = new Map();    // id -> çalışma penceresi
     this.watchers = new Map();
+    this.pairing = new Map(); // kod -> durum
+    this.server = null;
+    this.health = null;
+    // Her hesabın her zaman güncel bir bağlantı linki olsun.
+    let changed = false;
+    for (const a of this.list()) if (!a.code) { a.code = code6(); changed = true; }
+    if (changed) this.store.save();
   }
+
+  get port() { return this.store.settings.linkPort || 47823; }
 
   // ---------- kayıtlar ----------
   list() { return this.store.data.accounts; }
@@ -61,6 +78,9 @@ class Accounts {
       email: '',
       signedIn: null,
       startUrl: kind === 'chatgpt' ? HOME.chatgpt : undefined,
+      mode: null,
+      chrome: null,
+      code: code6(),
       createdAt: Date.now(),
     };
     if (label) acc.label = label;
@@ -92,7 +112,7 @@ class Accounts {
     if (!a) throw new Error('Hesap yok');
     this.closeWindows(id);
     await this.sess(id).clearStorageData().catch(() => {});
-    Object.assign(a, { email: '', signedIn: null });
+    Object.assign(a, { email: '', signedIn: null, mode: null, chrome: null, chromeGone: false, code: code6() });
     this.store.save();
     this.emit('accounts');
     return a;
@@ -107,18 +127,27 @@ class Accounts {
   }
 
   status(a) {
-    if (this.login.has(a.id) && a.signedIn !== true) return 'connecting';
+    const p = a.code && this.pairing.get(a.code);
+    if ((this.login.has(a.id) || (p && p.state !== 'paired')) && a.signedIn !== true) return 'connecting';
+    if (a.mode === 'chrome' && a.chromeGone) return 'offline';
     if (a.signedIn === true) return 'online';
-    if (a.signedIn === false && a.email) return 'signed_out';
+    if (a.signedIn === false && (a.email || a.mode === 'chrome')) return 'signed_out';
     return 'waiting';
   }
 
-  isOnline(id) { return this.get(id)?.signedIn === true; }
+  isOnline(id) {
+    const a = this.get(id);
+    return !!a && a.signedIn === true && !(a.mode === 'chrome' && a.chromeGone);
+  }
+
+  link(a) { return a.code ? `http://127.0.0.1:${this.port}/bagla/${a.code}` : ''; }
 
   view() {
     return this.list().map((a) => ({
       id: a.id, kind: a.kind, label: a.label, email: a.email, signedIn: a.signedIn,
-      status: this.status(a), startUrl: a.startUrl,
+      status: this.status(a), startUrl: a.startUrl, mode: a.mode,
+      browser: a.chrome ? a.chrome.app : '', link: CHROME_OK ? this.link(a) : '',
+      pairState: a.code && this.pairing.get(a.code) ? this.pairing.get(a.code).state : '',
     }));
   }
 
@@ -162,6 +191,16 @@ class Accounts {
   async identity(id) {
     const a = this.get(id);
     if (!a) return null;
+    if (a.mode === 'chrome') {
+      try {
+        const ref = await this.chromeTab(a, HOME[a.kind]);
+        if (!/chatgpt\.com|claude\.ai/.test(await C.currentUrl(ref).catch(() => ''))) await C.navigate(ref, HOME[a.kind]);
+        return await C.run(ref, a.kind === 'chatgpt' ? P.cgSession : P.clAccount, [], { timeout: 30000 });
+      } catch (e) {
+        if (e.code === 'WINDOW_GONE' || e.code === 'NOT_CONNECTED') { a.chromeGone = true; this.emit('accounts'); }
+        return null;
+      }
+    }
     const url = a.kind === 'chatgpt' ? 'https://chatgpt.com/api/auth/session' : 'https://claude.ai/api/account';
     try {
       const r = await this.sess(id).fetch(url, { headers: { accept: 'application/json' } });
@@ -245,6 +284,12 @@ class Accounts {
     const a = this.get(id);
     if (!a) throw fail('Hesap yok', 'NOT_CONNECTED');
     if (a.signedIn !== true) throw fail(`${NAMES[a.kind]} hesabına giriş yapılmadı.`, 'NOT_CONNECTED');
+    if (a.mode === 'chrome' && a.chromeGone) throw fail(`${NAMES[a.kind]} için bağlı Chrome penceresi kapalı. Yeni linki o pencereye yapıştır.`, 'NOT_CONNECTED');
+    if (a.mode === 'chrome') {
+      if (method === 'generate') return this.chromeGenerate(a, params, onProgress);
+      if (method === 'readArtifact') return this.chromeReadArtifact(a, params, onProgress);
+      if (method === 'focus') return C.js(await this.chromeTab(a), 'window.focus();"ok"');
+    }
     if (method === 'generate') return this.generate(id, params, onProgress);
     if (method === 'readArtifact') return this.readArtifact(id, params, onProgress);
     if (method === 'whoami') return this.refreshIdentity(id);
@@ -345,6 +390,195 @@ class Accounts {
     return { title, jsons: best.jsons, text: best.text, href: best.href };
   }
 
+  // ================= Chrome (macOS) =================
+  async chromeTab(a, url) {
+    if (!a.chrome) throw fail('Chrome penceresi bağlı değil.', 'NOT_CONNECTED');
+    const alive = await C.tabAlive(a.chrome);
+    if (alive === 'nowin') { a.chromeGone = true; this.store.save(); this.emit('accounts'); throw fail('Bağlı Chrome penceresi kapanmış. Yeni linki o hesabın penceresine yapıştır.', 'NOT_CONNECTED'); }
+    if (alive === 'notab') {
+      a.chrome.tabId = await C.newTab(a.chrome, url || HOME[a.kind]);
+      this.store.save();
+      await sleep(1500);
+    }
+    if (a.chromeGone) { a.chromeGone = false; this.emit('accounts'); }
+    return a.chrome;
+  }
+
+  async chromeGenerate(a, { prompt, startUrl, timeoutSec = 300 }, progress) {
+    const fresh = String(startUrl || HOME.chatgpt).replace(/\/c\/[\w-]+.*$/, '/');
+    progress('ChatGPT açılıyor');
+    const ref = await this.chromeTab(a, fresh);
+    await C.navigate(ref, fresh);
+    let st = null;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 45000) {
+      st = await C.run(ref, P.cgComposer, [], { timeout: 15000 }).catch(() => null);
+      if (st && (st.ready || st.login)) break;
+      await sleep(1000);
+    }
+    if (!st || !st.ready) {
+      if (st && st.login) { this.markSignedOut(a.id); throw fail('Bu Chrome penceresinde ChatGPT oturumu kapalı.', 'NOT_LOGGED_IN'); }
+      throw fail('ChatGPT yazı kutusu bulunamadı (arayüz değişmiş olabilir).');
+    }
+    await sleep(800);
+    const before = await C.run(ref, P.cgImages);
+    progress('Prompt yapıştırılıyor');
+    const pasted = await C.run(ref, P.cgPaste, [prompt]);
+    if (!pasted || !pasted.ok) throw fail('Prompt yazı kutusuna yapıştırılamadı.');
+    await sleep(500);
+    let sent = false;
+    for (let i = 0; i < 20 && !sent; i++) { sent = await C.run(ref, P.cgSend); if (!sent) await sleep(500); }
+    if (!sent) throw fail('Gönder düğmesi bulunamadı.');
+    progress('Görsel üretiliyor');
+    let last = null; let stableSince = 0;
+    const g0 = Date.now();
+    while (Date.now() - g0 < timeoutSec * 1000) {
+      await sleep(2500);
+      const s = await C.run(ref, P.cgState, [before], { timeout: 20000 }).catch(() => null);
+      if (!s) continue;
+      if (s.limit) throw fail('ChatGPT görsel sınırına ulaşıldı.', 'LIMIT', { retryAt: Date.now() + P.parseRetry(s.tail) });
+      if (s.refused && !s.imgs.length && !s.generating) throw fail('ChatGPT bu promptu reddetti.', 'REFUSED');
+      if (s.imgs.length && !s.generating) {
+        const sig = s.imgs.map((i) => i.src + i.w).join('|');
+        if (sig === last) { if (Date.now() - stableSince > 3000) break; } else { last = sig; stableSince = Date.now(); }
+      }
+    }
+    const final = await C.run(ref, P.cgState, [before]);
+    if (!final || !final.imgs.length) throw fail('Süre doldu, görsel gelmedi.', 'TIMEOUT');
+    progress('İndiriliyor');
+    const images = [];
+    for (const img of final.imgs.sort((x, y) => y.w * y.h - x.w * x.h)) {
+      images.push({ ...(await C.run(ref, P.cgGrab, [img.src], { timeout: 180000 })), w: img.w, h: img.h });
+    }
+    return { images, conversationUrl: await C.currentUrl(ref).catch(() => '') };
+  }
+
+  async chromeReadArtifact(a, { url }, progress, { allowAnyHost = false } = {}) {
+    if (!allowAnyHost && !/^https:\/\/(www\.)?claude\.ai\/(code\/)?artifact\//.test(url || '')) throw fail('Geçersiz artifact bağlantısı.');
+    progress('Artifact açılıyor');
+    const ref = await this.chromeTab(a, url);
+    await C.navigate(ref, url);
+    progress('Artifact okunuyor');
+    let info = null;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 40000) {
+      info = await C.run(ref, P.clFrames, [], { timeout: 15000 }).catch(() => null);
+      if (info && info.frames.length) break;
+      if (info && info.signedOut && Date.now() - t0 > 6000) { this.markSignedOut(a.id); throw fail('Bu Chrome penceresinde claude.ai oturumu kapalı ya da artifact bu hesaba açık değil.', 'NOT_LOGGED_IN'); }
+      await sleep(1500);
+    }
+    // Artifact içeriği başka alan adındaki bir çerçevede; çerçeve adresini aynı
+    // sekmede doğrudan açıp oradaki JSON'u ve metni okuruz.
+    let best = null;
+    for (const src of (info && info.frames) || []) {
+      await C.navigate(ref, src);
+      for (let i = 0; i < 10; i++) {
+        const r = await C.run(ref, P.clCollect, [], { timeout: 30000 }).catch(() => null);
+        if (r && (r.jsons.length || r.text.length > 400)) { best = r; break; }
+        await sleep(1200);
+      }
+      if (best) break;
+    }
+    if (!best) throw fail('Artifact içeriği okunamadı. Bağlantının bu Claude hesabına açık olduğundan emin ol.');
+    const title = (info && info.title ? info.title : best.title || '').replace(/\s*[|–-]\s*Claude\s*$/i, '');
+    return { title, jsons: best.jsons, text: best.text, href: best.href };
+  }
+
+  // ---- bağlantı linki ----
+  async pairHit(code) {
+    const a = this.list().find((x) => x.code === code);
+    if (!a) return;
+    const cur = this.pairing.get(code);
+    if (cur && cur.running) return;
+    const st = { state: 'searching', running: true, error: '' };
+    this.pairing.set(code, st);
+    this.emit('accounts');
+    const t0 = Date.now();
+    while (Date.now() - t0 < 15 * 60 * 1000 && this.get(a.id) && a.code === code) {
+      try {
+        const ref = await C.findTab(`/bagla/${code}`);
+        if (ref) {
+          await C.js(ref, 'document.title');
+          st.state = 'paired';
+          this.emit('accounts');
+          await sleep(1800); // sayfa "Bağlandı" yazsın
+          a.mode = 'chrome';
+          a.chrome = ref;
+          a.chromeGone = false;
+          await C.navigate(ref, HOME[a.kind]);
+          // Sayfa yönlenirken ilk deneme boşa çıkabilir; birkaç kez dene.
+          let r = null;
+          for (let i = 0; i < 4 && !r; i++) {
+            r = await C.run(ref, a.kind === 'chatgpt' ? P.cgSession : P.clAccount, [], { timeout: 30000 }).catch(() => null);
+            if (!r) await sleep(2000);
+          }
+          // Oturum durumu okunamazsa pencereye güven: link oraya yapıştırıldı.
+          a.signedIn = r ? r.signedIn !== false : true;
+          if (r && r.email) a.email = r.email;
+          a.code = code6();
+          this.store.save();
+          this.emit('accounts');
+          this.emit('signedIn', { id: a.id });
+          break;
+        }
+        st.state = 'searching';
+      } catch (e) {
+        st.state = e.code === 'JS_OFF' ? 'js_off' : e.code === 'NO_AUTOMATION' ? 'no_automation' : 'searching';
+        st.error = e.message;
+      }
+      this.emit('accounts');
+      await sleep(2000);
+    }
+    st.running = false;
+    setTimeout(() => this.pairing.delete(code), 60000);
+    this.emit('accounts');
+  }
+
+  start() {
+    if (!CHROME_OK) return Promise.resolve();
+    this.health = setInterval(() => this.checkChrome(), 30000);
+    this.server = http.createServer((req, res) => this.handle(req, res));
+    return new Promise((resolve, reject) => {
+      this.server.once('error', reject);
+      this.server.listen(this.port, '127.0.0.1', resolve);
+    });
+  }
+
+  async checkChrome() {
+    for (const a of this.list().filter((x) => x.mode === 'chrome' && x.chrome)) {
+      const alive = await C.tabAlive(a.chrome).catch(() => 'nowin');
+      const gone = alive === 'nowin';
+      if (gone !== !!a.chromeGone) { a.chromeGone = gone; this.store.save(); this.emit('accounts'); }
+    }
+  }
+
+  handle(req, res) {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const m = url.pathname.match(/^\/bagla\/([A-Z0-9]{6})(\/status)?$/i);
+    if (req.method === 'GET' && m) {
+      const code = m[1].toUpperCase();
+      const a = this.list().find((x) => x.code === code);
+      const st = this.pairing.get(code);
+      if (m[2]) {
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        return res.end(JSON.stringify({ state: st ? st.state : (a ? 'searching' : 'gone') }));
+      }
+      if (a) this.pairHit(code);
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self'" });
+      return res.end(pairPage(a, code));
+    }
+    if (req.method === 'GET' && url.pathname === '/bagla.js') {
+      res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
+      return res.end(PAIR_JS);
+    }
+    if (req.method === 'GET' && url.pathname === '/icon.png') {
+      res.writeHead(200, { 'content-type': 'image/png' });
+      return require('fs').createReadStream(require('path').join(__dirname, '..', 'renderer', 'icon.png')).on('error', () => res.end()).pipe(res);
+    }
+    res.writeHead(404); res.end();
+  }
+
   markSignedOut(id) {
     const a = this.get(id);
     if (a) { a.signedIn = false; this.store.save(); this.emit('accounts'); }
@@ -352,8 +586,61 @@ class Accounts {
 
   shutdown() {
     this.quitting = true;
+    clearInterval(this.health);
+    if (this.server) { try { this.server.close(); this.server.closeAllConnections?.(); } catch {} }
     for (const id of [...this.login.keys(), ...this.work.keys()]) this.closeWindows(id);
   }
 }
 
-module.exports = { Accounts, NAMES, chromeUA };
+const PAIR_JS = `(function(){
+  var root=document.querySelector('[data-code]'); if(!root||!root.dataset.code) return;
+  var code=root.dataset.code;
+  function tick(){
+    fetch('/bagla/'+code+'/status',{cache:'no-store'}).then(function(r){return r.json();}).then(function(j){
+      document.documentElement.dataset.state=j.state;
+      if(j.state!=='paired'&&j.state!=='gone') setTimeout(tick,1200);
+    }).catch(function(){setTimeout(tick,2000);});
+  }
+  tick();
+})();`;
+
+function pairPage(a, code) {
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const name = a ? NAMES[a.kind] : '';
+  const body = !a ? `<h1>Bu link artık geçerli değil</h1><p class="lead">Promptloom’daki güncel linki kopyala.</p>` : `
+    <p class="kicker">Promptloom · ${esc(name)}</p>
+    <h1>Bu Chrome penceresi ${esc(name)} hesabı olarak bağlanıyor</h1>
+    <p class="lead">Bu sekmeyi ${esc(name)} hesabının açık olduğu pencerede açtıysan doğru yerdesin. Promptloom işleri bu pencerede, senin oturumunla yapacak.</p>
+    <p class="s searching"><span class="spin"></span>Pencere aranıyor…</p>
+    <div class="s js_off">
+      <h2>Chrome’da bir ayarı aç (bir kez)</h2>
+      <p>Üstteki menü çubuğunda <b>Görünüm → Geliştirici → Apple Events’ten JavaScript’e izin ver</b>’i işaretle. Bu sayfa kendiliğinden devam eder.</p>
+    </div>
+    <div class="s no_automation">
+      <h2>macOS izni gerekiyor</h2>
+      <p><b>Sistem Ayarları → Gizlilik ve Güvenlik → Otomasyon</b>’da Promptloom altında Chrome’u işaretle. Bu sayfa kendiliğinden devam eder.</p>
+    </div>
+    <p class="s paired ok">Bağlandı. Bu sekme birazdan ${esc(name)}’ye geçecek; Promptloom’a dönebilirsin.</p>`;
+  return `<!doctype html><html lang="tr" data-state="searching"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Promptloom · bağlanıyor</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fbfbfa; --ink:#1c1c1a; --ink2:#5d5d58; --line:#e4e3df; --accent:#1f6b55; --warn:#9a5400; --warn-soft:#f7ecdc; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --ink:#ecebe7; --ink2:#a8a7a1; --line:#2c2c2a; --accent:#5fbf9c; --warn:#e2a65e; --warn-soft:#30261a; } }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 -apple-system, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
+  main { max-width:620px; margin:0 auto; padding:72px 24px; }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:600; margin-bottom:40px; } .brand img { width:28px; height:28px; }
+  .kicker { margin:0 0 6px; font-size:12px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--ink2); }
+  h1 { margin:0 0 12px; font-size:30px; line-height:1.15; letter-spacing:-.025em; font-weight:600; }
+  h2 { margin:0 0 6px; font-size:16px; }
+  .lead { margin:0 0 28px; color:var(--ink2); }
+  .s { display:none; } .js_off, .no_automation { background:var(--warn-soft); color:var(--ink); padding:16px 18px; border-radius:8px; }
+  html[data-state="searching"] .searching, html[data-state="js_off"] .js_off, html[data-state="no_automation"] .no_automation, html[data-state="paired"] .paired { display:block; }
+  .searching { color:var(--ink2); display:none; align-items:center; gap:10px; } html[data-state="searching"] .searching { display:flex; }
+  .ok { color:var(--accent); font-weight:600; font-size:17px; }
+  .spin { width:12px; height:12px; border:1.5px solid var(--line); border-top-color:var(--ink2); border-radius:50%; animation:s .7s linear infinite; display:inline-block; }
+  @keyframes s { to { transform:rotate(360deg); } }
+</style></head>
+<body><main data-code="${a ? esc(code) : ''}"><div class="brand"><img src="/icon.png" alt="">Promptloom</div>${body}</main><script src="/bagla.js"></script></body></html>`;
+}
+
+module.exports = { Accounts, NAMES, chromeUA, pairPage };

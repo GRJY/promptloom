@@ -98,6 +98,17 @@
   }
 
   // ---------- hesap kutusu ----------
+  function linkBlock(a) {
+    if (!a.link) return '';
+    return `
+      <ol class="howto">
+        <li><span class="n">1</span><div><b>${t('lk1_' + a.kind)}</b><p>${t('lk1d')}</p></div></li>
+        <li><span class="n">2</span><div><b>${t('lk2')}</b>
+          <div class="linkrow"><input class="mono" readonly value="${esc(a.link)}" aria-label="${t('pairLink')}" data-select><button class="btn primary" data-act="copyText" data-text="${esc(a.link)}" data-toast="linkCopied">${t('copy')}</button></div></div></li>
+      </ol>
+      <p class="muted small">${t('jsOnce')}</p>`;
+  }
+
   function connectPanel(a, { compact = false } = {}) {
     const kindLine = a.kind === 'chatgpt' ? t('chatgptRole') : t('claudeRole');
     let state; let body;
@@ -105,10 +116,10 @@
       state = `<span class="state ok"><span class="dot on"></span>${t('a_online')}</span>`;
       body = `
         <p class="who">${esc(a.email || t('connectedNoEmail'))}</p>
-        <p class="muted small">${t('onlineHint')}</p>
+        <p class="muted small">${a.mode === 'chrome' ? t('onlineChrome', { browser: esc(a.browser || 'Chrome') }) : t('onlineHint')}</p>
         <div class="row">
-          <button class="btn small ghost" data-act="accounts:focus" data-id="${a.id}">${t('showWindow')}</button>
           <button class="btn small ghost" data-act="accounts:check" data-id="${a.id}">${t('check')}</button>
+          ${a.mode === 'chrome' ? '' : `<button class="btn small ghost" data-act="accounts:focus" data-id="${a.id}">${t('showWindow')}</button>`}
           <button class="btn small ghost" data-act="accounts:signOut" data-id="${a.id}">${t('switchAccount')}</button>
           ${compact ? '' : `<button class="btn small ghost danger" data-act="accounts:remove" data-id="${a.id}">${t('remove')}</button>`}
         </div>
@@ -121,18 +132,28 @@
           ${accounts('chatgpt').length > 1 ? (S.settings.activeChatgptId === a.id ? `<p class="small ok-text">${t('activeWorker')}</p>` : `<button class="btn small ghost" data-act="accounts:activeChatgpt" data-id="${a.id}">${t('makeActive')}</button>`) : ''}` : ''}`;
     } else if (a.status === 'connecting') {
       state = `<span class="state warn"><span class="spin"></span>${t('a_connecting')}</span>`;
-      body = `
-        <p class="who">${t('signInThere_' + a.kind)}</p>
-        <p class="muted small">${t('signInThereHint')}</p>
-        <div class="row"><button class="btn primary" data-act="accounts:connect" data-id="${a.id}">${t('bringWindow')}</button></div>`;
+      if (a.pairState) {
+        const msg = { searching: t('ps_searching'), js_off: t('ps_js_off'), no_automation: t('ps_no_automation'), paired: t('ps_paired') }[a.pairState] || '';
+        body = `<p class="${a.pairState === 'js_off' || a.pairState === 'no_automation' ? 'warnbox' : 'muted'}">${msg}</p>`;
+      } else {
+        body = `
+          <p class="who">${t('signInThere_' + a.kind)}</p>
+          <p class="muted small">${t('signInThereHint')}</p>
+          <div class="row"><button class="btn primary" data-act="accounts:connect" data-id="${a.id}">${t('bringWindow')}</button></div>`;
+      }
     } else {
-      state = a.status === 'signed_out'
-        ? `<span class="state warn"><span class="dot warn"></span>${t('a_out')}</span>`
+      const off = a.status === 'offline';
+      state = off || a.status === 'signed_out'
+        ? `<span class="state warn"><span class="dot warn"></span>${off ? t('a_offline') : t('a_out')}</span>`
         : `<span class="state"><span class="dot off"></span>${t('a_waiting')}</span>`;
       body = `
-        <p class="muted">${a.status === 'signed_out' ? t('signedOutHint', { email: esc(a.email) }) : t('connectHint_' + a.kind)}</p>
-        <div class="row"><button class="btn primary big" data-act="accounts:connect" data-id="${a.id}">${t('connectBtn_' + a.kind)}</button></div>
-        <p class="muted small">${t('loginTip')}</p>`;
+        ${off ? `<p class="warnbox">${t('offlineChrome', { email: esc(a.email) })}</p>` : a.status === 'signed_out' ? `<p class="warnbox">${a.mode === 'chrome' ? t('signedOutChrome_' + a.kind) : t('signedOutHint', { email: esc(a.email) })}</p>` : ''}
+        ${a.link ? linkBlock(a) : `<p class="muted">${t('connectHint_' + a.kind)}</p>`}
+        <div class="row">
+          ${a.link
+            ? `<button class="link" data-act="accounts:connect" data-id="${a.id}">${t('orInApp')}</button>`
+            : `<button class="btn primary big" data-act="accounts:connect" data-id="${a.id}">${t('connectBtn_' + a.kind)}</button>`}
+        </div>`;
     }
     return `
       <section class="panel ${a.status}">
@@ -529,7 +550,7 @@
       case 'openJob': drawer = id; renderDrawer(); return;
       case 'closeDrawer': drawer = null; renderDrawer(); return;
       case 'selectSource': selected = id; filter = 'all'; animateNext = true; render(); return;
-      case 'copyText': await act('clipboard:write', b.dataset.text); toast(t('copied')); return;
+      case 'copyText': await act('clipboard:write', b.dataset.text); toast(t(b.dataset.toast || 'copied')); return;
       case 'job': await act('jobs:status', [id], b.dataset.status); return;
       case 'bulk': await act('jobs:status', b.dataset.ids.split(','), b.dataset.status); return;
       case 'accounts:add': await act('accounts:add', b.dataset.kind); return;

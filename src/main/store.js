@@ -29,6 +29,7 @@ function defaults(userData) {
       mcpPort: 47821,
       mcpKey: crypto.randomBytes(18).toString('base64url'),
       collabPort: 47822,
+      linkPort: 47823,
       activeChatgptId: null,
       pausedUntil: 0,
     },

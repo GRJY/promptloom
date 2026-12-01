@@ -1,0 +1,136 @@
+'use strict';
+// macOS: kullanıcının kendi Chrome'unu (Google Chrome, Brave, Edge, Chromium)
+// Apple Events ile sürer. Kullanıcı Chrome'da bir kez
+//   Görünüm → Geliştirici → "Apple Events'ten JavaScript'e izin ver"
+// ayarını açar; sonra uygulama, bağlantı linkinin yapıştırıldığı pencerede
+// (yani o pencerenin Chrome profilinde, o hesabın açık oturumuyla) sayfa içi
+// komut çalıştırır. Parola, çerez ya da oturum anahtarı uygulamaya gelmez.
+const { execFile } = require('child_process');
+
+const APPS = ['Google Chrome', 'Brave Browser', 'Microsoft Edge', 'Chromium', 'Google Chrome for Testing'];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CHUNK = 400000;
+
+function osa(lines, args = [], timeout = 30000) {
+  return new Promise((resolve, reject) => {
+    const argv = lines.flatMap((l) => ['-e', l]).concat(args);
+    execFile('osascript', argv, { timeout, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) {
+        const msg = String(stderr || err.message);
+        if (/JavaScript.*(turned off|kapalı)|Apple Events.*JavaScript|AppleScript.*JavaScript/i.test(msg)) {
+          return reject(Object.assign(new Error('Chrome’da “Apple Events’ten JavaScript’e izin ver” kapalı.'), { code: 'JS_OFF' }));
+        }
+        if (/-1743|not allowed|izin verilmiyor|Not authorized/i.test(msg)) {
+          return reject(Object.assign(new Error('macOS, Promptloom’un Chrome’u kontrol etmesine izin vermiyor. Sistem Ayarları → Gizlilik ve Güvenlik → Otomasyon’dan izin ver.'), { code: 'NO_AUTOMATION' }));
+        }
+        if (/-1728|Can.t get (window|tab)|alınamıyor/i.test(msg)) {
+          return reject(Object.assign(new Error('Bağlı Chrome penceresi kapanmış.'), { code: 'WINDOW_GONE' }));
+        }
+        return reject(new Error(msg.trim().slice(0, 300)));
+      }
+      resolve(String(stdout).replace(/\n$/, ''));
+    });
+  });
+}
+
+// Çalışan Chromium tabanlı tarayıcılar (yüklü olmayanı sorup diyalog açmamak için ps'den).
+function runningApps() {
+  return new Promise((resolve) => {
+    execFile('ps', ['-axo', 'comm'], { maxBuffer: 8 * 1024 * 1024 }, (err, out) => {
+      if (err) return resolve([]);
+      const s = String(out);
+      resolve(APPS.filter((a) => s.includes(`/${a}.app/Contents/MacOS/${a}`)));
+    });
+  });
+}
+
+const TAB = 'tab id (item 2 of argv as integer) of window id (item 1 of argv as integer)';
+
+async function findTab(needle) {
+  for (const app of await runningApps()) {
+    const out = await osa([
+      'on run argv',
+      `tell application "${app}"`,
+      'repeat with w in windows',
+      'repeat with t in tabs of w',
+      'if (URL of t) contains (item 1 of argv) then return ((id of w) as text) & "," & ((id of t) as text)',
+      'end repeat',
+      'end repeat',
+      'end tell',
+      'return ""',
+      'end run',
+    ], [needle]).catch(() => '');
+    if (out) {
+      const [w, t] = out.split(',').map(Number);
+      return { app, windowId: w, tabId: t };
+    }
+  }
+  return null;
+}
+
+function js(ref, code, timeout = 60000) {
+  return osa(['on run argv', `tell application "${ref.app}" to return execute (${TAB}) javascript (item 3 of argv)`, 'end run'],
+    [String(ref.windowId), String(ref.tabId), code], timeout);
+}
+
+async function tabAlive(ref) {
+  const out = await osa(['on run argv', `tell application "${ref.app}"`,
+    'if not (exists window id (item 1 of argv as integer)) then return "nowin"',
+    'if not (exists (tab id (item 2 of argv as integer) of window id (item 1 of argv as integer))) then return "notab"',
+    'return "ok"', 'end tell', 'end run'], [String(ref.windowId), String(ref.tabId)]).catch(() => 'nowin');
+  return out;
+}
+
+async function newTab(ref, url) {
+  const out = await osa(['on run argv', `tell application "${ref.app}"`,
+    'set t to make new tab at end of tabs of window id (item 1 of argv as integer) with properties {URL:(item 2 of argv)}',
+    'return (id of t) as text', 'end tell', 'end run'], [String(ref.windowId), url]);
+  return Number(out);
+}
+
+async function navigate(ref, url, timeout = 60000) {
+  await osa(['on run argv', `tell application "${ref.app}" to set URL of (${TAB}) to (item 3 of argv)`, 'end run'],
+    [String(ref.windowId), String(ref.tabId), url]);
+  await sleep(600);
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeout) {
+    const loading = await osa(['on run argv', `tell application "${ref.app}" to return (loading of (${TAB})) as text`, 'end run'],
+      [String(ref.windowId), String(ref.tabId)]).catch(() => 'false');
+    if (loading !== 'true') break;
+    await sleep(400);
+  }
+  await sleep(500);
+}
+
+async function currentUrl(ref) {
+  return osa(['on run argv', `tell application "${ref.app}" to return URL of (${TAB})`, 'end run'], [String(ref.windowId), String(ref.tabId)]);
+}
+
+// Sayfa işlevini (async olabilir) çalıştırır ve sonucunu parça parça geri alır.
+async function run(ref, fn, args = [], { timeout = 120000 } = {}) {
+  const k = '__pl' + Math.random().toString(36).slice(2);
+  await js(ref, `(function(){var k=${JSON.stringify(k)};window[k]={d:0};Promise.resolve().then(function(){return (${fn.toString()}).apply(null, ${JSON.stringify(args)});}).then(function(v){window[k]={d:1,ok:1,v:v};},function(e){window[k]={d:1,ok:0,e:String(e&&e.message||e)};});return 'ok';})()`);
+  const t0 = Date.now();
+  let head = '';
+  while (Date.now() - t0 < timeout) {
+    head = await js(ref, `(function(){var k=${JSON.stringify(k)};var r=window[k];if(!r)return 'gone';if(!r.d)return '';var s=JSON.stringify(r);delete window[k];if(s.length<=${CHUNK})return 'J'+s;window[k+'s']=s;return 'C'+s.length;})()`);
+    if (head) break;
+    await sleep(250);
+  }
+  if (!head) throw new Error('Tarayıcıdan yanıt gelmedi.');
+  if (head === 'gone' || head === 'missing value') throw new Error('Sayfa değişti, işlem yarıda kaldı.');
+  let s;
+  if (head[0] === 'J') s = head.slice(1);
+  else {
+    const len = Number(head.slice(1));
+    const parts = [];
+    for (let i = 0; i < len; i += CHUNK) parts.push(await js(ref, `window[${JSON.stringify(k + 's')}].slice(${i},${i + CHUNK})`));
+    await js(ref, `delete window[${JSON.stringify(k + 's')}];'ok'`).catch(() => {});
+    s = parts.join('');
+  }
+  const r = JSON.parse(s);
+  if (!r.ok) throw new Error(r.e || 'Sayfada hata');
+  return r.v;
+}
+
+module.exports = { runningApps, findTab, js, run, navigate, newTab, tabAlive, currentUrl, APPS };

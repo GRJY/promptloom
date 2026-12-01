@@ -176,6 +176,8 @@ textarea { font: 12.5px/1.5 var(--mono); resize: vertical; width: 100%; }
 form.inline { display: grid; gap: 4px; }
 form.inline .linkrow { margin-top: 0; }
 
+.warnbox { margin: 0; background: var(--warn-soft); color: var(--ink); padding: 12px 14px; border-radius: var(--radius); }
+
 /* ---------- üretim ---------- */
 .start { padding: 28px 0; max-width: 760px; }
 .start p { margin: 6px 0 18px; }

@@ -110,4 +110,29 @@ function cgFilled() {
   return { ok: !!el && ((el.value ?? el.innerText) || '').trim().length > 10 };
 }
 
-module.exports = { cgComposer, cgImages, cgPaste, cgFocus, cgFilled, cgSend, cgState, cgGrab, parseRetry, clCollect };
+async function cgSession() {
+  try {
+    const j = await fetch('/api/auth/session', { credentials: 'include' }).then((r) => r.json());
+    return { email: (j && j.user && j.user.email) || '', signedIn: !!(j && j.user) };
+  } catch (e) { return { email: '', signedIn: false }; }
+}
+
+async function clAccount() {
+  try {
+    const r = await fetch('/api/account', { credentials: 'include' });
+    if (r.status === 401 || r.status === 403) return { email: '', signedIn: false };
+    const j = await r.json();
+    return { email: j.email_address || (j.account && j.account.email_address) || '', signedIn: true };
+  } catch (e) { return { email: '', signedIn: null }; }
+}
+
+// claude.ai artifact sayfasındaki içerik çerçevelerinin adresleri.
+function clFrames() {
+  const frames = [...document.querySelectorAll('iframe')]
+    .map((f) => f.src || '')
+    .filter((u) => /^https?:/.test(u) && !/^https:\/\/(www\.)?claude\.ai\//.test(u));
+  const signedOut = !!document.querySelector('a[href^="/login"], a[href*="claude.ai/login"]') || /\/login/.test(location.pathname);
+  return { frames, signedOut, title: document.title || '' };
+}
+
+module.exports = { cgSession, clAccount, clFrames, cgComposer, cgImages, cgPaste, cgFocus, cgFilled, cgSend, cgState, cgGrab, parseRetry, clCollect };

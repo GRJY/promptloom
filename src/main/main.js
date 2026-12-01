@@ -56,6 +56,7 @@ function snapshot() {
     syncing: sources.syncState(),
     collab: collab.status(),
     claudeCli: claudeCode.findClaude(),
+    chromeLinks: process.platform === 'darwin',
     mcpUrl: `http://127.0.0.1:${store.settings.mcpPort}/mcp`,
     update: ctx.updates.state,
   };
@@ -249,6 +250,8 @@ app.whenReady().then(async () => {
   registerIpc();
   createWindow();
 
+  try { await accounts.start(); }
+  catch (e) { console.error('Bağlantı linki sunucusu açılamadı:', e.message); }
   // Kayıtlı oturumlar hâlâ açık mı?
   setTimeout(() => accounts.refreshAll(), 1500);
   try { ctx.mcp = await startMcp(ctx); }
