@@ -54,6 +54,7 @@ class Accounts {
     this.work = new Map();    // id -> çalışma penceresi
     this.watchers = new Map();
     this.pairing = new Map(); // kod -> durum
+    this.watching = new Set(); // kullanıcının izlemek için açtığı gizli pencereler
     this.server = null;
     this.health = null;
     // Her hesabın her zaman güncel bir bağlantı linki olsun.
@@ -147,7 +148,7 @@ class Accounts {
     return this.list().map((a) => ({
       id: a.id, kind: a.kind, label: a.label, email: a.email, signedIn: a.signedIn,
       status: this.status(a), startUrl: a.startUrl, mode: a.mode,
-      browser: a.chrome ? a.chrome.app : '', link: CHROME_OK ? this.link(a) : '',
+      browser: a.chrome ? a.chrome.app : '', link: CHROME_OK ? this.link(a) : '', dedicated: !!a.chromeDedicated,
       pairState: a.code && this.pairing.get(a.code) ? this.pairing.get(a.code).state : '',
     }));
   }
@@ -289,7 +290,7 @@ class Accounts {
     if (a.mode === 'chrome') {
       if (method === 'generate') return this.chromeGenerate(a, params, onProgress);
       if (method === 'readArtifact') return this.chromeReadArtifact(a, params, onProgress);
-      if (method === 'focus') return C.js(await this.chromeTab(a), 'window.focus();"ok"');
+      if (method === 'focus') return this.chromeShow(a);
     }
     if (method === 'generate') return this.generate(id, params, onProgress);
     if (method === 'readArtifact') return this.readArtifact(id, params, onProgress);
@@ -402,7 +403,17 @@ class Accounts {
       await sleep(1500);
     }
     if (a.chromeGone) { a.chromeGone = false; this.emit('accounts'); }
+    if (a.chromeDedicated && !this.watching.has(a.id)) await C.setMinimized(a.chrome, true).catch(() => {});
     return a.chrome;
+  }
+
+  // "Pencereyi göster": gizli pencereyi bir süreliğine öne getirir.
+  async chromeShow(a) {
+    await this.chromeTab(a);
+    this.watching.add(a.id);
+    setTimeout(() => this.watching.delete(a.id), 5 * 60 * 1000);
+    await C.setMinimized(a.chrome, false);
+    return true;
   }
 
   async chromeGenerate(a, { prompt, startUrl, timeoutSec = 300 }, progress) {
@@ -500,7 +511,10 @@ class Accounts {
           a.mode = 'chrome';
           a.chrome = ref;
           a.chromeGone = false;
+          // Yalnızca bu sekmenin olduğu yeni pencere Promptloom'a ayrılır ve gizlenir.
+          a.chromeDedicated = (await C.tabCount(ref).catch(() => 2)) === 1;
           await C.navigate(ref, HOME[a.kind]);
+          if (a.chromeDedicated) await C.setMinimized(ref, true).catch(() => {});
           // Sayfa yönlenirken ilk deneme boşa çıkabilir; birkaç kez dene.
           let r = null;
           for (let i = 0; i < 4 && !r; i++) {
@@ -652,7 +666,7 @@ function pairPage(a, code) {
   const body = !a ? `<h1>Bu link artık geçerli değil</h1><p class="lead">Promptloom’daki güncel linki kopyala.</p>` : `
     <p class="kicker">Promptloom · ${esc(name)}</p>
     <h1>Bu Chrome penceresi ${esc(name)} hesabı olarak bağlanıyor</h1>
-    <p class="lead">Bu sekmeyi ${esc(name)} hesabının açık olduğu pencerede açtıysan doğru yerdesin. Promptloom işleri bu pencerede, senin oturumunla yapacak.</p>
+    <p class="lead">Bu linki ${esc(name)} hesabının açık olduğu Chrome profilinde, <b>yeni bir pencerede (⌘N)</b> açtıysan doğru yerdesin. Promptloom bu pencereyi bağlanınca Dock’a küçültür ve işleri orada, görünmeden, senin oturumunla yapar.</p>
     <p class="s searching"><span class="spin"></span>Pencere aranıyor…</p>
     <div class="s js_off">
       <h2>Chrome’da bir ayarı aç (bu profilde bir kez)</h2>
@@ -663,7 +677,7 @@ function pairPage(a, code) {
       <h2>macOS izni gerekiyor</h2>
       <p><b>Sistem Ayarları → Gizlilik ve Güvenlik → Otomasyon</b>’da Promptloom altında Chrome’u işaretle. Bu sayfa kendiliğinden devam eder.</p>
     </div>
-    <p class="s paired ok">Bağlandı. Bu sekme birazdan ${esc(name)}’ye geçecek; Promptloom’a dönebilirsin.</p>`;
+    <p class="s paired ok">Bağlandı. Bu pencere birazdan gizlenecek; Promptloom’a dönebilirsin.</p>`;
   return `<!doctype html><html lang="tr" data-state="searching"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Promptloom · bağlanıyor</title>
 <style>

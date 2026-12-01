@@ -3,10 +3,15 @@
 // çalışır (dış değişken kullanmaz); engine.js bunları executeJavaScript ile
 // ilgili sekmede ya da çerçevede çalıştırır.
 
-function cgComposer() {
-  const composer = document.querySelector('#prompt-textarea');
-  const login = document.querySelector('[data-testid="login-button"], a[href*="/auth/login"], button[data-testid="welcome-login-button"]');
-  return { ready: !!composer, login: !!login && !composer };
+async function cgComposer() {
+  const pick = () => [...document.querySelectorAll('#prompt-textarea, textarea#mobile-composer-prompt, textarea[id*="prompt" i], div.ProseMirror[contenteditable="true"], [contenteditable="true"][id*="prompt" i], form textarea, main textarea, [contenteditable="true"][role="textbox"]')].sort((a, b) => (b.getClientRects().length > 0) - (a.getClientRects().length > 0)).find((e) => getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden');
+  const composer = pick();
+  let signedIn = null;
+  try {
+    const j = await fetch('/api/auth/session', { credentials: 'include' }).then((r) => r.json());
+    signedIn = !!(j && j.user);
+  } catch (e) {}
+  return { ready: !!composer && signedIn !== false, login: signedIn === false };
 }
 
 function cgImages() {
@@ -14,29 +19,29 @@ function cgImages() {
 }
 
 function cgPaste(text) {
-  const el = document.querySelector('#prompt-textarea');
+  const pick = () => [...document.querySelectorAll('#prompt-textarea, textarea#mobile-composer-prompt, textarea[id*="prompt" i], div.ProseMirror[contenteditable="true"], [contenteditable="true"][id*="prompt" i], form textarea, main textarea, [contenteditable="true"][role="textbox"]')].sort((a, b) => (b.getClientRects().length > 0) - (a.getClientRects().length > 0)).find((e) => getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden');
+  const el = pick();
   if (!el) return { ok: false };
   el.focus();
   const filled = () => ((el.value ?? el.innerText) || '').trim().length > 10;
-  try {
-    const dt = new DataTransfer();
-    dt.setData('text/plain', text);
-    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
-  } catch {}
-  if (!filled()) {
-    if (el.tagName === 'TEXTAREA') {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, text);
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-    } else {
-      document.execCommand('insertText', false, text);
-    }
+  if (el.tagName === 'TEXTAREA') {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, text);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  } else {
+    try {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', text);
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    } catch (e) {}
+    if (!filled()) document.execCommand('insertText', false, text);
   }
   return { ok: filled() };
 }
 
 function cgSend() {
-  const b = document.querySelector('[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt"], button[aria-label="İstemi gönder"]');
-  if (b && !b.disabled && b.getAttribute('aria-disabled') !== 'true') { b.click(); return true; }
+  const sel = '[data-testid="send-button"], #composer-submit-button, button[aria-label*="Send" i], button[aria-label*="gönder" i], button[aria-label*="Gönder"], form button[type="submit"]';
+  const b = [...document.querySelectorAll(sel)].find((x) => getComputedStyle(x).display !== 'none' && !x.disabled && x.getAttribute('aria-disabled') !== 'true');
+  if (b) { b.click(); return true; }
   return false;
 }
 
@@ -46,7 +51,7 @@ function cgState(before) {
   const tail = txt.slice(-1200);
   const limit = /(reached|hit) (your|the) .*limit|image generation limit|rate limit|too many (images|requests)|sınır(ına|ınıza)? ulaş|limitine ulaş|daha sonra tekrar dene/i.test(tail);
   const generating = /Creating image|Generating image|Görsel oluşturuluyor|Görüntü oluşturuluyor|Resim oluşturuluyor/i.test(tail)
-    || !!document.querySelector('[data-testid="stop-button"]');
+    || !!document.querySelector('[data-testid="stop-button"], button[aria-label*="Stop" i], button[aria-label*="Durdur"]');
   const refused = /can't (help|create|generate) (with )?(that|this)|violat(es|e) our (content )?polic|içerik politika|bu isteğe yardımcı olamam/i.test(tail);
   const seen = new Set(before);
   const imgs = [...main.querySelectorAll('img')]
@@ -100,13 +105,15 @@ async function clCollect() {
 }
 
 function cgFocus() {
-  const el = document.querySelector('#prompt-textarea');
+  const pick = () => [...document.querySelectorAll('#prompt-textarea, textarea#mobile-composer-prompt, textarea[id*="prompt" i], div.ProseMirror[contenteditable="true"], [contenteditable="true"][id*="prompt" i], form textarea, main textarea, [contenteditable="true"][role="textbox"]')].sort((a, b) => (b.getClientRects().length > 0) - (a.getClientRects().length > 0)).find((e) => getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden');
+  const el = pick();
   if (el) el.focus();
   return !!el;
 }
 
 function cgFilled() {
-  const el = document.querySelector('#prompt-textarea');
+  const pick = () => [...document.querySelectorAll('#prompt-textarea, textarea#mobile-composer-prompt, textarea[id*="prompt" i], div.ProseMirror[contenteditable="true"], [contenteditable="true"][id*="prompt" i], form textarea, main textarea, [contenteditable="true"][role="textbox"]')].sort((a, b) => (b.getClientRects().length > 0) - (a.getClientRects().length > 0)).find((e) => getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden');
+  const el = pick();
   return { ok: !!el && ((el.value ?? el.innerText) || '').trim().length > 10 };
 }
 

@@ -20,6 +20,14 @@
     return s;
   };
   const img = (p) => `plimg://f/?p=${encodeURIComponent(p)}`;
+  // Ana süreçten gelen Türkçe durum ve hata metinleri İngilizce arayüzde çevrilir.
+  const tl = (text) => {
+    if (!text || S?.settings?.lang !== 'en') return text;
+    const map = I18N.live || {};
+    if (map[text]) return map[text];
+    for (const [re, en] of I18N.liveRe || []) if (re.test(text)) return text.replace(re, en);
+    return text;
+  };
   // Yalnızca içerik değiştiyse yaz: aynı içerik yeniden çizilip titremesin.
   const setHTML = (el, html) => { if (el && el.__html !== html) { el.__html = html; el.innerHTML = html; } };
   const NAME = { chatgpt: 'ChatGPT', claude: 'Claude' };
@@ -45,7 +53,7 @@
 
   async function act(channel, ...args) {
     try { return await pl.call(channel, ...args); }
-    catch (e) { toast(e.message, 'error'); throw e; }
+    catch (e) { toast(tl(e.message), 'error'); throw e; }
   }
 
   async function refresh() {
@@ -94,6 +102,8 @@
     setHTML($('#worker'), `
       <div class="worker-head"><span class="dot ${w.dot}"></span><span>${esc(acc ? (acc.email || acc.label) : 'ChatGPT')}</span></div>
       <p class="worker-line">${esc(w.text)}</p>${w.btn}`);
+    const lang = S.settings.lang === 'en' ? 'en' : 'tr';
+    setHTML($('#lang'), `<button data-act="setLang" data-lang="tr" aria-pressed="${lang === 'tr'}">TR</button><button data-act="setLang" data-lang="en" aria-pressed="${lang === 'en'}">EN</button>`);
     setHTML($('#version'), u && u.available
       ? `<button class="update" data-act="open:external" data-url="${esc(u.url)}"><span class="dot on"></span>${t('updateAvailable', { v: esc(u.latest) })}<b>${t('download')}</b></button><span class="ver mono">v${esc(S.version)}</span>`
       : `<span class="ver mono" title="${u && u.checkedAt ? t('upToDate') : ''}">v${esc(S.version)}${u && u.checkedAt ? ` · ${t('latest')}` : ''}</span>`);
@@ -121,10 +131,11 @@
       state = `<span class="state ok"><span class="dot on"></span>${t('a_online')}</span>`;
       body = `
         <p class="who">${esc(a.email || t('connectedNoEmail'))}</p>
-        <p class="muted small">${a.mode === 'chrome' ? t('onlineChrome', { browser: esc(a.browser || 'Chrome') }) : t('onlineHint')}</p>
+        <p class="muted small">${a.mode === 'chrome' ? (a.dedicated ? t('onlineHidden') : t('onlineChrome', { browser: esc(a.browser || 'Chrome') })) : t('onlineHint')}</p>
+        ${a.mode === 'chrome' && !a.dedicated ? `<p class="warnbox small">${t('notDedicated')}</p>` : ''}
         <div class="row">
           <button class="btn small ghost" data-act="accounts:check" data-id="${a.id}">${t('check')}</button>
-          ${a.mode === 'chrome' ? '' : `<button class="btn small ghost" data-act="accounts:focus" data-id="${a.id}">${t('showWindow')}</button>`}
+          <button class="btn small ghost" data-act="accounts:focus" data-id="${a.id}">${t('showWindow')}</button>
           <button class="btn small ghost" data-act="accounts:signOut" data-id="${a.id}">${t('switchAccount')}</button>
           ${compact ? '' : `<button class="btn small ghost danger" data-act="accounts:remove" data-id="${a.id}">${t('remove')}</button>`}
         </div>
@@ -203,7 +214,7 @@
     if (j.status === 'done' && j.output) {
       inner = `<img src="${img(j.output)}" alt="${esc(j.note || j.file)}" loading="lazy">`;
     } else {
-      const label = running ? (live[j.id] || t('st_running')) : j.status === 'remote' ? t('st_remote_' + (j.remoteStatus || 'queued')) : t('st_' + j.status);
+      const label = running ? (tl(live[j.id]) || t('st_running')) : j.status === 'remote' ? t('st_remote_' + (j.remoteStatus || 'queued')) : t('st_' + j.status);
       inner = `<span class="ph"><span class="mono no">${String(j.no).padStart(2, '0')}</span><span class="ph-state">${running ? '<span class="spin"></span>' : ''}${esc(label)}</span><span class="mono ph-aspect">${esc(j.aspect || '')}${j.transparent ? ' · α' : ''}</span></span>`;
     }
     return `
@@ -226,8 +237,8 @@
     else primary = `<button class="btn primary big" data-act="worker:start">${t('startGen')}</button>`;
     const origin = s.origin === 'claude-code' ? t('fromClaudeCode') : String(s.origin || '').startsWith('peer:') ? t('fromPeer', { name: s.origin.slice(5) }) : '';
     let state;
-    if (syncing) state = `<span class="spin"></span>${esc(syncing)}`;
-    else if (s.lastError) state = `<span class="err">${esc(s.lastError)}</span>`;
+    if (syncing) state = `<span class="spin"></span>${esc(tl(syncing))}`;
+    else if (s.lastError) state = `<span class="err">${esc(tl(s.lastError))}</span>`;
     else if (s.kind === 'artifact') state = s.listen ? t('listening', { ago: ago(s.lastSyncAt) }) : t('synced', { ago: ago(s.lastSyncAt) });
     else state = t('received', { ago: ago(s.lastSyncAt) });
     const runningJob = js.find((j) => j.status === 'running');
@@ -251,7 +262,7 @@
         </div>
       </div>
       <div class="meter" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i data-pct="${pct}"></i></div>
-      ${runningJob ? `<p class="now"><span class="spin"></span><span class="mono">${esc(runningJob.file)}</span><span class="muted">${esc(live[runningJob.id] || t('st_running'))}</span></p>` : ''}`;
+      ${runningJob ? `<p class="now"><span class="spin"></span><span class="mono">${esc(runningJob.file)}</span><span class="muted">${esc(tl(live[runningJob.id]) || t('st_running'))}</span></p>` : ''}`;
   }
 
   function viewProduction() {
@@ -319,7 +330,7 @@
     btns.push(`<button class="btn small ghost" data-act="jobs:copyPrompt" data-id="${j.id}">${t('copyPrompt')}</button>`);
     if (j.output) btns.push(`<button class="btn small ghost" data-act="jobs:open" data-id="${j.id}">${t('openFile')}</button>`, `<button class="btn small ghost" data-act="jobs:reveal" data-id="${j.id}">${t('show')}</button>`);
     if (j.conversationUrl) btns.push(`<button class="btn small ghost" data-act="jobs:chat" data-id="${j.id}">${t('chat')}</button>`);
-    const status = j.status === 'running' ? (live[j.id] || t('st_running')) : j.status === 'remote' ? t('st_remote_' + (j.remoteStatus || 'queued')) : t('st_' + j.status);
+    const status = j.status === 'running' ? (tl(live[j.id]) || t('st_running')) : j.status === 'remote' ? t('st_remote_' + (j.remoteStatus || 'queued')) : t('st_' + j.status);
     setHTML(el, `
       <div class="drawer-head">
         <span class="mono muted">${String(j.no).padStart(2, '0')}</span>
@@ -333,7 +344,7 @@
         ${j.note ? `<div><dt>${t('usedIn')}</dt><dd>${esc(j.note)}</dd></div>` : ''}
         ${j.attempts ? `<div><dt>${t('tries')}</dt><dd>${j.attempts}</dd></div>` : ''}
       </dl>
-      ${j.error ? `<p class="err">${esc(j.error)}</p>` : ''}
+      ${j.error ? `<p class="err">${esc(tl(j.error))}</p>` : ''}
       <div class="row">${btns.join('')}</div>
       <h3>${t('prompt')}</h3>
       <p class="prompt">${esc(j.prompt)}</p>`);
@@ -565,6 +576,7 @@
     if (!b || b.tagName === 'INPUT') return;
     const { act: a, id } = b.dataset;
     switch (a) {
+      case 'setLang': await act('settings:patch', { lang: b.dataset.lang }); animateNext = true; await refresh(); return;
       case 'openJob': drawer = id; renderDrawer(); return;
       case 'closeDrawer': drawer = null; renderDrawer(); return;
       case 'selectSource': selected = id; filter = 'all'; animateNext = true; render(); return;
@@ -626,7 +638,7 @@
         query = '';
         f.querySelector('input').value = '';
         f.querySelector('input').blur();
-        toast(r.message || t('saved'));
+        toast(tl(r.message) || t('saved'));
       } finally { btn.disabled = false; btn.textContent = t('send'); }
       return;
     }

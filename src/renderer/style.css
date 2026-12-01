@@ -98,6 +98,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .worker-line { margin: 0; color: var(--ink-2); font-size: 12.5px; }
 .version { padding: 10px 20px 14px; border-top: 1px solid var(--line); display: grid; gap: 6px; }
 .ver { color: var(--ink-3); font-size: 11.5px; }
+.version { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.lang { display: inline-flex; border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; order: 2; }
+.lang button { border: 0; background: transparent; color: var(--ink-3); font: 600 11px var(--mono); padding: 3px 8px; cursor: pointer; }
+.lang button + button { border-left: 1px solid var(--line-2); }
+.lang button[aria-pressed="true"] { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
 .update {
   display: flex; align-items: center; gap: 8px; width: 100%;
   border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); background: var(--accent-soft); color: var(--ink);

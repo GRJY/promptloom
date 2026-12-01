@@ -88,7 +88,8 @@ function createWindow() {
     },
   });
   win.removeMenu?.();
-  win.once('ready-to-show', () => win.show());
+  // PROMPTLOOM_HEADLESS: geliştirici testleri pencere göstermeden çalışsın.
+  if (!process.env.PROMPTLOOM_HEADLESS) win.once('ready-to-show', () => win.show());
   // Gizli çalışma pencereleri açık kalsa da ana pencere kapanınca uygulama kapanır.
   win.on('closed', () => { win = null; app.quit(); });
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -241,6 +242,12 @@ app.whenReady().then(async () => {
   const userData = app.getPath('userData');
   const store = new Store(userData);
   migrate(store);
+  // İlk açılışta dil bilgisayarın diline göre seçilir; sonra sol alttaki TR | EN ile değişir.
+  if (!store.settings.langChosen) {
+    store.settings.lang = /^tr/i.test(app.getLocale()) ? 'tr' : 'en';
+    store.settings.langChosen = true;
+    store.save();
+  }
   const accounts = new Accounts({ store, emit });
   const queue = new Queue({ store, bridge: accounts, emit });
   const sources = new Sources({ store, bridge: accounts, queue, emit });

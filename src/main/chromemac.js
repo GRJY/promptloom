@@ -12,10 +12,16 @@ const isSafari = (ref) => ref.app === 'Safari';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CHUNK = 400000;
 
+// osascript sınırında Türkçe karakterler bozulabiliyor (GUI uygulamalarında LANG
+// yok). Bu yüzden Chrome'a giden kod ve gelen sonuç yalnızca ASCII taşır:
+// ASCII dışı her karakter \uXXXX kaçışına çevrilir; JS bunu aynen anlar.
+const asciiJs = (code) => String(code).replace(/[\u007f-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+
 function osa(lines, args = [], timeout = 30000) {
   return new Promise((resolve, reject) => {
     const argv = lines.flatMap((l) => ['-e', l]).concat(args);
-    execFile('osascript', argv, { timeout, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const env = { ...process.env, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' };
+    execFile('osascript', argv, { timeout, env, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) {
         const msg = String(stderr || err.message);
         if (/JavaScript.*(turned off|kapalı)|Apple Events.*JavaScript|AppleScript.*JavaScript|do JavaScript|Allow JavaScript from Apple Events/i.test(msg)) {
@@ -149,7 +155,7 @@ async function run(ref, fn, args = [], { timeout = 120000 } = {}) {
   const t0 = Date.now();
   let head = '';
   while (Date.now() - t0 < timeout) {
-    head = await js(ref, `(function(){var k=${JSON.stringify(k)};var r=window[k];if(!r)return 'gone';if(!r.d)return '';var s=JSON.stringify(r);delete window[k];if(s.length<=${CHUNK})return 'J'+s;window[k+'s']=s;return 'C'+s.length;})()`);
+    head = await js(ref, `(function(){var k=${JSON.stringify(k)};var r=window[k];if(!r)return 'gone';if(!r.d)return '';var s=JSON.stringify(r).replace(/[\\u007f-\\uffff]/g,function(c){return '\\\\u'+('000'+c.charCodeAt(0).toString(16)).slice(-4);});delete window[k];if(s.length<=${CHUNK})return 'J'+s;window[k+'s']=s;return 'C'+s.length;})()`);
     if (head) break;
     await sleep(250);
   }
@@ -169,4 +175,27 @@ async function run(ref, fn, args = [], { timeout = 120000 } = {}) {
   return r.v;
 }
 
-module.exports = { runningApps, findTab, js, run, navigate, newTab, tabAlive, currentUrl, APPS };
+// Penceredeki sekme sayısı (yalnızca Promptloom'a ayrılmış pencereyi gizlemek için).
+async function tabCount(ref) {
+  const out = await osa(['on run argv', `tell application "${ref.app}" to return (count of tabs of window id (item 1 of argv as integer)) as text`, 'end run'], [String(ref.windowId)]);
+  return Number(out) || 0;
+}
+
+// Pencereyi gizler (Dock'a küçültür) ya da geri getirir. Küçültme bazen tutmuyor:
+// doğrulanır, tutmazsa pencere tamamen görünmez yapılır.
+async function setMinimized(ref, minimized) {
+  const W = String(ref.windowId);
+  if (!minimized) {
+    await osa(['on run argv', `tell application "${ref.app}"`, 'set w to window id (item 1 of argv as integer)',
+      'set visible of w to true', 'set minimized of w to false', 'set index of w to 1', 'activate', 'end tell', 'end run'], [W]);
+    return;
+  }
+  for (let i = 0; i < 3; i++) {
+    const out = await osa(['on run argv', `tell application "${ref.app}"`, 'set w to window id (item 1 of argv as integer)',
+      'if minimized of w is false then set minimized of w to true', 'delay 0.8', 'return (minimized of w) as text', 'end tell', 'end run'], [W], 15000).catch(() => 'false');
+    if (out === 'true') return;
+  }
+  await osa(['on run argv', `tell application "${ref.app}" to set visible of window id (item 1 of argv as integer) to false`, 'end run'], [W]).catch(() => {});
+}
+
+module.exports = { runningApps, findTab, js, run, navigate, newTab, tabAlive, currentUrl, tabCount, setMinimized, APPS };
