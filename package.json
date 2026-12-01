@@ -1,7 +1,7 @@
 {
   "name": "promptloom",
   "productName": "Promptloom",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Claude artifact'lerindeki görsel promptlarını kendi ChatGPT hesabında üretip klasöre indiren masaüstü uygulaması. Hesaplar, açık oldukları Chrome penceresine link yapıştırılarak bağlanır; API anahtarı, eklenti ya da şifre gerekmez.",
   "main": "src/main/main.js",
   "license": "MIT",

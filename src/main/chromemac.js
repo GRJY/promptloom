@@ -198,4 +198,24 @@ async function setMinimized(ref, minimized) {
   await osa(['on run argv', `tell application "${ref.app}" to set visible of window id (item 1 of argv as integer) to false`, 'end run'], [W]).catch(() => {});
 }
 
-module.exports = { runningApps, findTab, js, run, navigate, newTab, tabAlive, currentUrl, tabCount, setMinimized, APPS };
+// Bağlı pencereyle aynı Chrome profilinde yeni, boş bir pencere açar ve kimliğini
+// döner. Chrome "yeni pencere"yi son etkin pencerenin profilinde açar; bu yüzden
+// önce bağlı pencere kısa süreliğine öne alınır.
+async function newWindowLike(ref, url) {
+  const out = await osa(['on run argv', `tell application "${ref.app}"`,
+    'activate',
+    'set index of window id (item 1 of argv as integer) to 1',
+    'delay 0.4',
+    'set w to make new window',
+    'set URL of active tab of w to (item 2 of argv)',
+    'return ((id of w) as text) & "," & ((id of active tab of w) as text)',
+    'end tell', 'end run'], [String(ref.windowId), url], 30000);
+  const [w, t] = out.split(',').map(Number);
+  return { app: ref.app, windowId: w, tabId: t };
+}
+
+async function closeWindow(ref) {
+  await osa(['on run argv', `tell application "${ref.app}" to close window id (item 1 of argv as integer)`, 'end run'], [String(ref.windowId)]).catch(() => {});
+}
+
+module.exports = { runningApps, findTab, js, run, navigate, newTab, tabAlive, currentUrl, tabCount, setMinimized, newWindowLike, closeWindow, APPS };

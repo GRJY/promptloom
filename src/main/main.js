@@ -144,7 +144,7 @@ function registerIpc() {
   handle('claude:registerMcp', () => claudeCode.registerMcp(null, store.settings.mcpPort, store.settings.mcpKey));
 
   handle('sources:add', (opts) => sources.add(opts || {}));
-  handle('sources:sync', (id) => { sources.sync(id); return true; });
+  handle('sources:sync', (id) => { sources.sync(id, { force: true }); return true; });
   handle('sources:update', (id, patch) => sources.update(id, patch));
   handle('sources:remove', (id) => { sources.remove(id); return true; });
   handle('sources:open', (id) => {

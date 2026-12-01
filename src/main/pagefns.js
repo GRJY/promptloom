@@ -23,7 +23,21 @@ function cgPaste(text) {
   const el = pick();
   if (!el) return { ok: false };
   el.focus();
-  const filled = () => ((el.value ?? el.innerText) || '').trim().length > 10;
+  const current = () => ((el.value ?? el.innerText) || '').trim();
+  // Önceki denemeden kalan metin varsa temizle: promptlar üst üste binmesin.
+  if (current()) {
+    if (el.tagName === 'TEXTAREA') {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, '');
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      document.execCommand('selectAll', false);
+      document.execCommand('delete', false);
+    }
+  }
+  const filled = () => {
+    const c = current();
+    return c.length > 10 && Math.abs(c.length - String(text).trim().length) < Math.max(40, text.length * 0.1);
+  };
   if (el.tagName === 'TEXTAREA') {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, text);
     el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -174,4 +188,16 @@ async function clExportZip() {
   return { ok: true, title: document.title };
 }
 
-module.exports = { cgSession, clAccount, clFrames, clExportZip, cgComposer, cgImages, cgPaste, cgFocus, cgFilled, cgSend, cgState, cgGrab, parseRetry, clCollect };
+// Artifact'in o anki sürümü (çerçeve adresindeki /_f/<sürüm>/); değişmediyse
+// yeniden dışa aktarmaya gerek yok.
+async function clVersion() {
+  for (let i = 0; i < 30; i++) {
+    const f = document.querySelector('iframe[src*="claudeusercontent.com"]');
+    if (f) { const m = new URL(f.src).pathname.match(/\/_f\/([^/]+)\//); if (m) return { version: m[1] }; }
+    if (/\/login/.test(location.pathname)) return { signedOut: true };
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return { version: null };
+}
+
+module.exports = { cgSession, clAccount, clFrames, clExportZip, clVersion, cgComposer, cgImages, cgPaste, cgFocus, cgFilled, cgSend, cgState, cgGrab, parseRetry, clCollect };

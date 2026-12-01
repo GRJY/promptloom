@@ -12,9 +12,10 @@ function isArtifactUrl(url) {
   return ARTIFACT_RE.test(String(url || '').trim());
 }
 
-async function readArtifact(bridge, account, url, { onStatus = () => {} } = {}) {
+async function readArtifact(bridge, account, url, { onStatus = () => {}, knownVersion = null } = {}) {
   if (!isArtifactUrl(url)) throw new Error('Bu bir claude.ai artifact bağlantısı değil.');
-  const raw = await bridge.call(account.id, 'readArtifact', { url }, { onProgress: onStatus, timeoutMs: 120000 });
+  const raw = await bridge.call(account.id, 'readArtifact', { url, knownVersion }, { onProgress: onStatus, timeoutMs: 120000 });
+  if (raw.unchanged) return { unchanged: true, version: raw.version };
   let items = itemsFromJsonTexts(raw.jsons || []);
   let method = 'json';
   if (!items.length && raw.text) {
@@ -22,7 +23,7 @@ async function readArtifact(bridge, account, url, { onStatus = () => {} } = {}) 
     items = normalizeItems(await claudeCode.extractPrompts(raw.text, null));
     method = 'claude-code';
   }
-  return { title: raw.title || 'Artifact', items, method, frameUrl: raw.href };
+  return { title: raw.title || 'Artifact', items, method, frameUrl: raw.href, version: raw.version || null };
 }
 
 module.exports = { readArtifact, isArtifactUrl };

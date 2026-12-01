@@ -114,7 +114,7 @@ class Accounts {
     if (!a) throw new Error('Hesap yok');
     this.closeWindows(id);
     await this.sess(id).clearStorageData().catch(() => {});
-    Object.assign(a, { email: '', signedIn: null, mode: null, chrome: null, chromeGone: false, code: code6() });
+    Object.assign(a, { email: '', signedIn: null, mode: null, chrome: null, chromeGone: false, chromeDedicated: false, dedicateTried: false, code: code6() });
     this.store.save();
     this.emit('accounts');
     return a;
@@ -403,8 +403,34 @@ class Accounts {
       await sleep(1500);
     }
     if (a.chromeGone) { a.chromeGone = false; this.emit('accounts'); }
+    // Ayrı pencere yalnızca bir kez denenir; olmazsa bir daha kendiliğinden pencere açılmaz.
+    if (!a.chromeDedicated && !a.dedicateTried) await this.makeDedicated(a).catch(() => {});
     if (a.chromeDedicated && !this.watching.has(a.id)) await C.setMinimized(a.chrome, true).catch(() => {});
     return a.chrome;
+  }
+
+  // Kullanıcının kendi penceresine bağlıysa: aynı profilde Promptloom'a ait yeni
+  // bir pencere açar, aynı hesabın açık olduğunu doğrular, onu gizler ve bundan
+  // sonra işleri orada yapar. Kullanıcının penceresine bir daha dokunulmaz.
+  async makeDedicated(a) {
+    if (this.dedicating) return this.dedicating;
+    a.dedicateTried = true;
+    this.store.save();
+    this.dedicating = (async () => {
+      const ref = await C.newWindowLike(a.chrome, HOME[a.kind]);
+      await sleep(2500);
+      const who = await C.run(ref, a.kind === 'chatgpt' ? P.cgSession : P.clAccount, [], { timeout: 30000 }).catch(() => null);
+      const same = who && who.signedIn !== false && (!a.email || !who.email || who.email === a.email);
+      if (!same) { await C.closeWindow(ref); return false; }
+      a.chrome = ref;
+      a.chromeDedicated = true;
+      if (who.email) a.email = who.email;
+      this.store.save();
+      this.emit('accounts');
+      await C.setMinimized(ref, true).catch(() => {});
+      return true;
+    })().finally(() => { this.dedicating = null; });
+    return this.dedicating;
   }
 
   // "Pencereyi göster": gizli pencereyi bir süreliğine öne getirir.
@@ -467,11 +493,15 @@ class Accounts {
 
   // Artifact, claude.ai'nin kendi "Export → ZIP" özelliğiyle okunur: ZIP
   // İndirilenler'e iner, açılır, içindeki JSON'lar okunur, ZIP silinir.
-  async chromeReadArtifact(a, { url }, progress) {
+  async chromeReadArtifact(a, { url, knownVersion }, progress) {
     if (!/^https:\/\/(www\.)?claude\.ai\/(code\/)?artifact\//.test(url || '')) throw fail('Geçersiz artifact bağlantısı.');
     progress('Artifact açılıyor');
     const ref = await this.chromeTab(a, url);
     await C.navigate(ref, url);
+    const v = await C.run(ref, P.clVersion, [], { timeout: 30000 }).catch(() => ({ version: null }));
+    if (v && v.signedOut) { this.markSignedOut(a.id); throw fail('Bu Chrome penceresinde claude.ai oturumu kapalı ya da artifact bu hesaba açık değil.', 'NOT_LOGGED_IN'); }
+    // Artifact değişmediyse ZIP indirme: indirme listesi dolmasın.
+    if (v && v.version && knownVersion && v.version === knownVersion) return { unchanged: true, version: v.version };
     const downloads = require('electron').app.getPath('downloads');
     const t0 = Date.now() - 1000;
     progress('Artifact dışa aktarılıyor (ZIP)');
@@ -484,7 +514,7 @@ class Accounts {
     try {
       const { jsons, text } = readZip(zip);
       const title = String(r.title || '').replace(/\s*[|–-]\s*Claude\s*$/i, '');
-      return { title, jsons, text, href: url };
+      return { title, jsons, text, href: url, version: v && v.version };
     } finally {
       try { require('fs').rmSync(zip, { force: true }); } catch {}
     }
@@ -511,10 +541,16 @@ class Accounts {
           a.mode = 'chrome';
           a.chrome = ref;
           a.chromeGone = false;
+          a.dedicateTried = false;
           // Yalnızca bu sekmenin olduğu yeni pencere Promptloom'a ayrılır ve gizlenir.
           a.chromeDedicated = (await C.tabCount(ref).catch(() => 2)) === 1;
           await C.navigate(ref, HOME[a.kind]);
           if (a.chromeDedicated) await C.setMinimized(ref, true).catch(() => {});
+          else {
+            await this.makeDedicated(a).catch(() => {});
+            // Bağlantı sekmesi kullanıcının penceresinde kaldıysa kapat.
+            if (a.chrome.windowId !== ref.windowId) await C.js(ref, 'window.close();"ok"').catch(() => {});
+          }
           // Sayfa yönlenirken ilk deneme boşa çıkabilir; birkaç kez dene.
           let r = null;
           for (let i = 0; i < 4 && !r; i++) {

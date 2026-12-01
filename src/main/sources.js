@@ -93,7 +93,7 @@ class Sources {
     }
   }
 
-  sync(id) {
+  sync(id, { force = false } = {}) {
     const s = this.get(id);
     if (!s || s.kind !== 'artifact' || this.syncing.has(id)) return Promise.resolve();
     let acc = this.bridge.get(s.accountId);
@@ -104,7 +104,10 @@ class Sources {
     const prev = this.chains.get(acc.id) || Promise.resolve();
     const job = prev.catch(() => {}).then(async () => {
       try {
-        const res = await readArtifact(this.bridge, acc, s.url, { onStatus: setState });
+        // Elle "Eşitle" denince sürüm bakılmadan yeniden okunur; dinleyici yalnız değişince okur.
+        const res = await readArtifact(this.bridge, acc, s.url, { onStatus: setState, knownVersion: force ? null : s.version || null });
+        if (res.unchanged) { s.lastSyncAt = Date.now(); s.lastError = ''; return; }
+        s.version = res.version || s.version;
         s.title = res.title || s.title;
         if (!s.folder) s.folder = safeFileName(s.title, s.id);
         s.method = res.method;
