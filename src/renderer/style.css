@@ -176,10 +176,6 @@ textarea { font: 12.5px/1.5 var(--mono); resize: vertical; width: 100%; }
 form.inline { display: grid; gap: 4px; }
 form.inline .linkrow { margin-top: 0; }
 
-.ext { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 18px 0; border-bottom: 1px solid var(--line); }
-.ext p { margin: 4px 0 0; }
-.ext .path { color: var(--ink-2); user-select: all; word-break: break-all; }
-
 /* ---------- üretim ---------- */
 .start { padding: 28px 0; max-width: 760px; }
 .start p { margin: 6px 0 18px; }

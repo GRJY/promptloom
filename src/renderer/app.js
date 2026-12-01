@@ -57,7 +57,7 @@
   const jobsOf = (sid) => S.jobs.filter((j) => j.sourceId === sid);
   const count = (list, st) => list.filter((j) => j.status === st).length;
   const accounts = (kind) => S.accounts.filter((a) => a.kind === kind);
-  const paired = (kind) => accounts(kind).some((a) => a.status !== 'waiting');
+  const paired = (kind) => accounts(kind).some((a) => a.status === 'online');
 
   // ---------- kenar çubuğu ----------
   function renderNav() {
@@ -76,8 +76,7 @@
   function workerLine() {
     const w = S.worker;
     const acc = w.account;
-    if (!acc || acc.status === 'waiting') return { dot: 'off', text: t('w_noAccount'), btn: `<button class="btn small" data-nav="accounts">${t('connect')}</button>` };
-    if (acc.status === 'offline') return { dot: 'warn', text: t('w_offline'), btn: w.running ? `<button class="btn small ghost" data-act="worker:stop">${t('pause')}</button>` : '' };
+    if (!acc || acc.status !== 'online') return { dot: acc && acc.status === 'signed_out' ? 'warn' : 'off', text: acc && acc.status === 'signed_out' ? t('w_offline') : t('w_noAccount'), btn: `<button class="btn small" data-nav="accounts">${t('connect')}</button>` };
     if (w.pausedUntil) return { dot: 'warn', text: t('w_limit', { time: clock(w.pausedUntil) }), btn: `<button class="btn small ghost" data-act="worker:resume">${t('w_tryNow')}</button>` };
     if (w.running) {
       const q = count(S.jobs, 'queued');
@@ -102,29 +101,15 @@
   function connectPanel(a, { compact = false } = {}) {
     const kindLine = a.kind === 'chatgpt' ? t('chatgptRole') : t('claudeRole');
     let state; let body;
-    if (a.status === 'waiting') {
-      state = `<span class="state"><span class="dot off"></span>${t('a_waiting')}</span>`;
+    if (a.status === 'online') {
+      state = `<span class="state ok"><span class="dot on"></span>${t('a_online')}</span>`;
       body = `
-        <ol class="howto">
-          <li><span class="n">1</span><div><b>${t('step1')}</b>
-            <div class="linkrow"><input class="mono" readonly value="${esc(a.link)}" aria-label="${t('pairLink')}" data-select><button class="btn primary" data-act="copyLink" data-link="${esc(a.link)}">${t('copy')}</button></div></div></li>
-          <li><span class="n">2</span><div><b>${t('step2', { name: NAME[a.kind] })}</b><p>${t('step2d')}</p></div></li>
-          <li><span class="n">3</span><div><b>${t('step3')}</b><p>${t('step3d')}</p></div></li>
-        </ol>`;
-    } else {
-      const online = a.status === 'online';
-      const who = a.email || (a.signedIn === false ? t('signedOutHere') : t('connectedNoEmail'));
-      state = online
-        ? `<span class="state ok"><span class="dot on"></span>${t('a_online')}</span>`
-        : `<span class="state warn"><span class="dot warn"></span>${t('a_offline')}</span>`;
-      body = `
-        <p class="who">${esc(who)}</p>
-        <p class="muted small">${online ? t('onlineHint') : t('offlineHint')}</p>
-        ${a.signedIn === false ? `<p class="err small">${t('signedOutHint', { name: NAME[a.kind] })}</p>` : ''}
+        <p class="who">${esc(a.email || t('connectedNoEmail'))}</p>
+        <p class="muted small">${t('onlineHint')}</p>
         <div class="row">
-          ${online ? `<button class="btn small ghost" data-act="accounts:focus" data-id="${a.id}">${t('showWindow')}</button>
-          <button class="btn small ghost" data-act="accounts:check" data-id="${a.id}">${t('check')}</button>` : ''}
-          <button class="btn small ghost" data-act="accounts:relink" data-id="${a.id}">${t('moveProfile')}</button>
+          <button class="btn small ghost" data-act="accounts:focus" data-id="${a.id}">${t('showWindow')}</button>
+          <button class="btn small ghost" data-act="accounts:check" data-id="${a.id}">${t('check')}</button>
+          <button class="btn small ghost" data-act="accounts:signOut" data-id="${a.id}">${t('switchAccount')}</button>
           ${compact ? '' : `<button class="btn small ghost danger" data-act="accounts:remove" data-id="${a.id}">${t('remove')}</button>`}
         </div>
         ${!compact && a.kind === 'chatgpt' ? `
@@ -134,6 +119,20 @@
             <p class="muted small">${t('startUrlHint')}</p>
           </form>
           ${accounts('chatgpt').length > 1 ? (S.settings.activeChatgptId === a.id ? `<p class="small ok-text">${t('activeWorker')}</p>` : `<button class="btn small ghost" data-act="accounts:activeChatgpt" data-id="${a.id}">${t('makeActive')}</button>`) : ''}` : ''}`;
+    } else if (a.status === 'connecting') {
+      state = `<span class="state warn"><span class="spin"></span>${t('a_connecting')}</span>`;
+      body = `
+        <p class="who">${t('signInThere_' + a.kind)}</p>
+        <p class="muted small">${t('signInThereHint')}</p>
+        <div class="row"><button class="btn primary" data-act="accounts:connect" data-id="${a.id}">${t('bringWindow')}</button></div>`;
+    } else {
+      state = a.status === 'signed_out'
+        ? `<span class="state warn"><span class="dot warn"></span>${t('a_out')}</span>`
+        : `<span class="state"><span class="dot off"></span>${t('a_waiting')}</span>`;
+      body = `
+        <p class="muted">${a.status === 'signed_out' ? t('signedOutHint', { email: esc(a.email) }) : t('connectHint_' + a.kind)}</p>
+        <div class="row"><button class="btn primary big" data-act="accounts:connect" data-id="${a.id}">${t('connectBtn_' + a.kind)}</button></div>
+        <p class="muted small">${t('loginTip')}</p>`;
     }
     return `
       <section class="panel ${a.status}">
@@ -142,21 +141,6 @@
           ${state}
         </header>
         ${body}
-      </section>`;
-  }
-
-  function extensionRow() {
-    return `
-      <section class="ext">
-        <div>
-          <p class="kicker">${t('extTitle')}</p>
-          <p>${t('extSteps')}</p>
-          <p class="mono small path">${esc(S.extensionDir)}</p>
-        </div>
-        <div class="row">
-          <button class="btn small ghost" data-act="copyText" data-text="chrome://extensions">${t('copyExtUrl')}</button>
-          <button class="btn small ghost" data-act="extension:reveal">${t('showFolder')}</button>
-        </div>
       </section>`;
   }
 
@@ -171,7 +155,6 @@
           <p class="muted">${t('setupSub')}</p>
         </div>
         <div class="panels">${connectPanel(gp, { compact: true })}${connectPanel(cl, { compact: true })}</div>
-        ${extensionRow()}
       </div>`;
   }
 
@@ -211,7 +194,7 @@
     const w = S.worker;
     const acc = w.account;
     let primary;
-    if (!acc || acc.status === 'waiting') primary = `<button class="btn primary big" data-nav="accounts">${t('connectChatgpt')}</button>`;
+    if (!acc || acc.status !== 'online') primary = `<button class="btn primary big" data-nav="accounts">${t('connectChatgpt')}</button>`;
     else if (w.running) primary = `<button class="btn big ghost" data-act="worker:stop">${t('pause')}</button>`;
     else primary = `<button class="btn primary big" data-act="worker:start">${t('startGen')}</button>`;
     const origin = s.origin === 'claude-code' ? t('fromClaudeCode') : String(s.origin || '').startsWith('peer:') ? t('fromPeer', { name: s.origin.slice(5) }) : '';
@@ -339,7 +322,6 @@
         <div class="group-head"><h2>Claude</h2><button class="btn small ghost" data-act="accounts:add" data-kind="claude">${t('addAnother')}</button></div>
         <div class="panels">${cl.map((a) => connectPanel(a)).join('')}</div>
       </div>
-      ${extensionRow()}
       <div class="group">
         <div class="group-head"><h2>${t('mcpTitle')}</h2></div>
         <p class="muted">${t('mcpExplain')}</p>
@@ -547,14 +529,18 @@
       case 'openJob': drawer = id; renderDrawer(); return;
       case 'closeDrawer': drawer = null; renderDrawer(); return;
       case 'selectSource': selected = id; filter = 'all'; animateNext = true; render(); return;
-      case 'copyLink': await act('clipboard:write', b.dataset.link); toast(t('linkCopied')); return;
       case 'copyText': await act('clipboard:write', b.dataset.text); toast(t('copied')); return;
       case 'job': await act('jobs:status', [id], b.dataset.status); return;
       case 'bulk': await act('jobs:status', b.dataset.ids.split(','), b.dataset.status); return;
       case 'accounts:add': await act('accounts:add', b.dataset.kind); return;
       case 'accounts:remove': if (!confirmInline(b)) return; await act('accounts:remove', id); await ensureAccounts(); return;
-      case 'accounts:relink': if (!confirmInline(b)) return; await act('accounts:relink', id); toast(t('newLink')); return;
-      case 'accounts:check': b.disabled = true; await act('accounts:check', id).finally(() => { b.disabled = false; }); return;
+      case 'accounts:signOut': if (!confirmInline(b)) return; await act('accounts:signOut', id); toast(t('signedOutToast')); return;
+      case 'accounts:check': {
+        b.disabled = true;
+        const r = await act('accounts:check', id).finally(() => { b.disabled = false; });
+        toast(r && r.signedIn ? t('stillSignedIn') : t('notSignedIn'));
+        return;
+      }
       case 'sources:remove': if (!confirmInline(b)) return; await act('sources:remove', id); return;
       case 'collab:leave': if (!confirmInline(b)) return; await act('collab:leave'); return;
       case 'claude:status': claudeCli = await act('claude:status'); render(); return;

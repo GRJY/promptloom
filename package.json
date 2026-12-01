@@ -1,8 +1,8 @@
 {
   "name": "promptloom",
   "productName": "Promptloom",
-  "version": "0.2.0",
-  "description": "Claude artifact'lerindeki görsel promptlarını kendi ChatGPT hesabında üretip klasöre indiren masaüstü uygulaması. Hesaplar kendi Chrome profillerinde kalır; API anahtarı yok.",
+  "version": "0.3.0",
+  "description": "Claude artifact'lerindeki görsel promptlarını kendi ChatGPT hesabında üretip klasöre indiren masaüstü uygulaması. Hesaplar uygulamanın içinde bir kez bağlanır; API anahtarı, eklenti ya da Chrome gerekmez.",
   "main": "src/main/main.js",
   "license": "MIT",
   "author": "GRJY",
@@ -80,15 +80,6 @@
       "maintainer": "GRJY"
     },
     "artifactName": "Promptloom-${os}-${arch}.${ext}",
-    "extraResources": [
-      {
-        "from": "extension",
-        "to": "extension"
-      }
-    ],
     "icon": "build/icon.png"
-  },
-  "dependencies": {
-    "ws": "^8.23.1"
   }
 }

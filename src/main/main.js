@@ -6,7 +6,7 @@ const { pathToFileURL } = require('url');
 const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, clipboard } = require('electron');
 
 const { Store } = require('./store');
-const { Bridge } = require('./bridge');
+const { Accounts } = require('./engine');
 const { Queue, sourceDir } = require('./queue');
 const { Sources } = require('./sources');
 const { Collab } = require('./collab');
@@ -43,43 +43,19 @@ function emit(topic, payload) {
   }, 60);
 }
 
-// ---------- eklenti klasörü ----------
-// Chrome paketlenmemiş eklentiyi bir klasörden yükler. Uygulama paketinin içi
-// dosya seçicide görünmediği için eklenti kullanıcının ana klasörüne kopyalanır.
-function extensionSource() {
-  return app.isPackaged ? path.join(process.resourcesPath, 'extension') : path.join(__dirname, '..', '..', 'extension');
-}
-function extensionTarget() {
-  return process.env.PROMPTLOOM_EXTENSION_DIR || path.join(os.homedir(), 'Promptloom Eklentisi');
-}
-function installExtension() {
-  const src = extensionSource();
-  const dst = extensionTarget();
-  try {
-    const v = (p) => { try { return JSON.parse(fs.readFileSync(path.join(p, 'manifest.json'), 'utf8')).version; } catch { return null; } };
-    if (v(src) && v(src) !== v(dst)) {
-      fs.mkdirSync(dst, { recursive: true });
-      fs.cpSync(src, dst, { recursive: true, force: true });
-    }
-  } catch (e) { console.error('Eklenti kopyalanamadı:', e.message); }
-  return dst;
-}
-
 function snapshot() {
-  const { store, queue, sources, collab, bridge } = ctx;
+  const { store, queue, sources, collab, accounts } = ctx;
   return {
     platform: process.platform,
     version: app.getVersion(),
     settings: store.settings,
-    accounts: bridge.view(),
+    accounts: accounts.view(),
     sources: store.data.sources,
     jobs: store.data.jobs,
     worker: queue.status(),
     syncing: sources.syncState(),
     collab: collab.status(),
     claudeCli: claudeCode.findClaude(),
-    extensionDir: ctx.extensionDir,
-    bridgeOk: !!ctx.bridgeOk,
     mcpUrl: `http://127.0.0.1:${store.settings.mcpPort}/mcp`,
     update: ctx.updates.state,
   };
@@ -111,6 +87,8 @@ function createWindow() {
   });
   win.removeMenu?.();
   win.once('ready-to-show', () => win.show());
+  // Gizli çalışma pencereleri açık kalsa da ana pencere kapanınca uygulama kapanır.
+  win.on('closed', () => { win = null; app.quit(); });
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https:\/\//.test(url)) shell.openExternal(url);
     return { action: 'deny' };
@@ -144,20 +122,19 @@ function handle(channel, fn) {
 }
 
 function registerIpc() {
-  const { store, bridge, queue, sources, collab } = ctx;
+  const { store, accounts, queue, sources, collab } = ctx;
 
   handle('state', () => snapshot());
 
-  handle('accounts:ensure', (kind) => bridge.ensure(kind).id);
-  handle('accounts:add', (kind) => bridge.add(kind).id);
-  handle('accounts:relink', (id) => bridge.relink(id).id);
-  handle('accounts:update', (id, patch) => { bridge.update(id, patch); return true; });
-  handle('accounts:remove', (id) => { bridge.remove(id); return true; });
-  handle('accounts:check', (id) => bridge.refreshIdentity(id, true));
-  handle('accounts:focus', (id) => bridge.focus(id));
+  handle('accounts:ensure', (kind) => accounts.ensure(kind).id);
+  handle('accounts:add', (kind) => accounts.add(kind).id);
+  handle('accounts:connect', (id) => accounts.connect(id));
+  handle('accounts:signOut', async (id) => { await accounts.signOut(id); return true; });
+  handle('accounts:update', (id, patch) => { accounts.update(id, patch); return true; });
+  handle('accounts:remove', async (id) => { await accounts.remove(id); return true; });
+  handle('accounts:check', (id) => accounts.refreshIdentity(id));
+  handle('accounts:focus', (id) => accounts.focus(id));
   handle('accounts:activeChatgpt', (id) => { store.patchSettings({ activeChatgptId: id }); emit('worker'); queue.kick(); return id; });
-
-  handle('extension:reveal', () => { const d = installExtension(); return shell.openPath(d); });
   handle('clipboard:write', (text) => { clipboard.writeText(String(text || '')); return true; });
 
   handle('claude:status', () => claudeCode.authStatus(null));
@@ -182,8 +159,8 @@ function registerIpc() {
   handle('jobs:copyPrompt', (id) => { const j = queue.job(id); if (j) clipboard.writeText(j.prompt); return true; });
 
   handle('worker:start', () => {
-    const acc = bridge.get(store.settings.activeChatgptId);
-    if (!acc || !acc.token) throw new Error('Önce ChatGPT hesabını bağla.');
+    const acc = accounts.get(store.settings.activeChatgptId);
+    if (!acc || acc.signedIn !== true) throw new Error('Önce ChatGPT hesabını bağla.');
     queue.start();
     return true;
   });
@@ -226,25 +203,27 @@ function registerIpc() {
   });
 }
 
-// v0.1 hesapları (uygulamanın kendi Chrome profilleri) yeni bağlantı modeline taşınır.
+// Eski sürümlerden geçiş: v0.1 (uygulamanın Chrome profilleri) ve v0.2 (eklenti)
+// hesapları uygulama içi oturumlara taşınır; bir kez giriş yapmak yeterli.
 function migrate(store) {
   for (const a of store.data.accounts) {
-    if (!('code' in a) && !a.token) {
-      a.code = [...require('crypto').randomBytes(6)].map((b) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
-      a.email = a.email || '';
+    if ('code' in a || 'token' in a || 'status' in a) {
+      for (const k of ['code', 'token', 'pairedAt', 'lastSeen', 'version', 'status', 'claudeConfigDir', 'checkedAt']) delete a[k];
       a.signedIn = null;
-      delete a.status; delete a.claudeConfigDir; delete a.checkedAt;
+      a.email = '';
     }
   }
-  try { fs.rmSync(path.join(app.getPath('userData'), 'profiles'), { recursive: true, force: true }); } catch {}
+  for (const p of [path.join(app.getPath('userData'), 'profiles'), path.join(os.homedir(), 'Promptloom Eklentisi')]) {
+    try { fs.rmSync(p, { recursive: true, force: true }); } catch {}
+  }
   delete store.settings.chromePath;
+  delete store.settings.bridgePort;
+  delete store.settings.concurrency;
   if ((store.data.version || 1) < 2) {
-    // v0.2: görseller birebir kaydedilir, üretim kendiliğinden ve sırayla yürür.
     store.settings.cropToAspect = false;
     store.settings.autoStart = true;
-    delete store.settings.concurrency;
-    store.data.version = 2;
   }
+  store.data.version = 3;
   store.save();
 }
 
@@ -252,14 +231,13 @@ app.whenReady().then(async () => {
   const userData = app.getPath('userData');
   const store = new Store(userData);
   migrate(store);
-  const extensionDir = installExtension();
-  const bridge = new Bridge({ store, emit, extensionDir: () => extensionDir });
-  const queue = new Queue({ store, bridge, emit });
-  const sources = new Sources({ store, bridge, queue, emit });
+  const accounts = new Accounts({ store, emit });
+  const queue = new Queue({ store, bridge: accounts, emit });
+  const sources = new Sources({ store, bridge: accounts, queue, emit });
   const collab = new Collab({ store, queue, sources, emit });
   sources.collab = collab;
   const updates = new Updates({ current: app.getVersion(), emit });
-  ctx = { store, bridge, queue, sources, collab, extensionDir, updates };
+  ctx = { store, accounts, queue, sources, collab, updates };
 
   protocol.handle('plimg', (req) => {
     const u = new URL(req.url);
@@ -271,8 +249,8 @@ app.whenReady().then(async () => {
   registerIpc();
   createWindow();
 
-  try { await bridge.start(); ctx.bridgeOk = true; }
-  catch (e) { console.error('Bağlantı sunucusu açılamadı:', e.message); }
+  // Kayıtlı oturumlar hâlâ açık mı?
+  setTimeout(() => accounts.refreshAll(), 1500);
   try { ctx.mcp = await startMcp(ctx); }
   catch (e) { console.error('MCP sunucusu açılamadı:', e.message); }
   emit('state');
@@ -296,7 +274,7 @@ app.on('before-quit', async (e) => {
     ctx.sources.dispose();
     ctx.updates.stop();
     await ctx.collab.shutdown().catch(() => {});
-    await ctx.bridge.stop().catch(() => {});
+    ctx.accounts.shutdown();
     ctx.store.flush();
   } finally { app.quit(); }
 });
